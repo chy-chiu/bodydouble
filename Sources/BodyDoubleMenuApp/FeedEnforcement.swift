@@ -367,7 +367,7 @@ final class FeedEnforcementController: ObservableObject {
             let why = message.detail ?? "limit reached"
             lastStatus = "Closed \(name): \(why)"
             app.appendLog("Budget closed \(message.url) (\(why)).")
-            app.buddy.noticed("\(name): \(why).")
+            app.buddy.siteClosed(name, why: why)
             Task { await app.notifications?.deliver(identifier: "budget-\(name)", title: "\(name) closed", body: "\(why.prefix(1).uppercased() + why.dropFirst()). It opens again later.") }
             return
         }

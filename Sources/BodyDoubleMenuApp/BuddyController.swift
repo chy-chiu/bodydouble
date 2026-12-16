@@ -11,7 +11,7 @@ import SwiftUI
 final class BuddyController: ObservableObject {
     unowned let app: MenuAppState
 
-    @Published private(set) var mood: BuddyMood = .sleeping
+    @Published private(set) var mood: BuddyMood = .working
     @Published private(set) var bubble: String?
     @Published private(set) var agents: [AgentSession] = []
     @Published var agentsExpanded = false
@@ -139,6 +139,16 @@ final class BuddyController: ObservableObject {
         say(line, mood: .noticed, seconds: 10)
     }
 
+    /// Outside a session a site limit closed a tab: no strike, just a nudge back to work.
+    func siteClosed(_ name: String, why: String) {
+        if app.day.state == .paused || app.day.state == .breakTime {
+            say("Closed \(name) (\(why)).", mood: .sleeping, seconds: 6)
+            return
+        }
+        let nudge = ["Hey, go back to focus!", "Back to it!", "Eyes on the work.", "That's enough of that. Focus!"].randomElement() ?? "Back to focus!"
+        say("Closed \(name) (\(why)). \(nudge)", mood: .noticed, seconds: 10)
+    }
+
     func returned() {
         say(["Back. Nice.", "There you are.", "Good. Keep going.", "That's the move."].randomElement() ?? "Back.", mood: .cheering, seconds: 4)
     }
@@ -166,16 +176,11 @@ final class BuddyController: ObservableObject {
     }
 
     private func baseMood() -> BuddyMood {
+        // Working by default; asleep only while the user has paused or is on a break.
         switch app.day.state {
-        case .off, .paused: return .sleeping
-        case .breakTime: return .onBreak
-        case .planning, .gap: return .watching
-        case .unit:
-            switch baseActivity {
-            case .onTask: return .working
-            case .distracted: return .noticed
-            default: return .watching
-            }
+        case .paused, .breakTime: return .sleeping
+        case .off, .planning, .gap: return .working
+        case .unit: return baseActivity == .distracted ? .noticed : .working
         }
     }
 
