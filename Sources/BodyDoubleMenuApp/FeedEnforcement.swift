@@ -10,15 +10,24 @@ import SwiftUI
 
 enum APIKeyStore {
     private static let service = "BodyDouble"
-    private static let account = "anthropic_api_key"
 
-    /// `ANTHROPIC_API_KEY` from the environment wins over the Keychain.
-    static func load() -> String? {
-        if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty { return env }
+    private static func account(_ provider: TextProvider) -> String {
+        provider == .anthropic ? "anthropic_api_key" : "openai_api_key"
+    }
+
+    private static func environmentKey(_ provider: TextProvider) -> String? {
+        let name = provider == .anthropic ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"
+        guard let value = ProcessInfo.processInfo.environment[name], !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// The environment variable wins over the Keychain.
+    static func load(_ provider: TextProvider = .anthropic) -> String? {
+        if let env = environmentKey(provider) { return env }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account(provider),
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -28,17 +37,19 @@ enum APIKeyStore {
         return String(data: data, encoding: .utf8)
     }
 
-    static var source: String {
-        if let env = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !env.isEmpty { return "environment" }
-        return load() == nil ? "not set" : "Keychain"
+    static func source(_ provider: TextProvider = .anthropic) -> String {
+        if environmentKey(provider) != nil { return "environment" }
+        return load(provider) == nil ? "not set" : "Keychain"
     }
 
+    static var source: String { source(.anthropic) }
+
     @discardableResult
-    static func save(_ key: String) -> Bool {
+    static func save(_ key: String, for provider: TextProvider = .anthropic) -> Bool {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: account(provider)
         ]
         SecItemDelete(base as CFDictionary)
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,6 +58,23 @@ enum APIKeyStore {
         add[kSecValueData as String] = Data(trimmed.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+}
+
+// MARK: - Text AI provider (Anthropic or an OpenAI Responses endpoint)
+
+extension MenuAppState {
+    static let textProviderSettingKey = "text_provider"
+
+    var textProviderSettings: TextProviderSettings {
+        (try? store?.fetchSetting(key: Self.textProviderSettingKey, as: TextProviderSettings.self)) ?? TextProviderSettings()
+    }
+
+    /// Built fresh on each use so provider, URL and key changes apply at once.
+    var textClient: ClaudeClient {
+        let settings = textProviderSettings
+        let provider = settings.provider
+        return ClaudeClient(settings: settings, apiKeyProvider: { APIKeyStore.load(provider) })
     }
 }
 
@@ -89,14 +117,16 @@ final class FeedEnforcementController: ObservableObject {
     @Published var offLimitsText = FeedBlockingDefaults.offLimitsBrowserBundleIDs.joined(separator: "\n")
     @Published var apiKeyStatus = APIKeyStore.source
     @Published var readAfter: [ReadAfterItem] = []
+    @Published private(set) var readLaterEnabled = false
     @Published var todayStrikes: [Strike] = []
     @Published var lastStatus = "Idle"
-    @Published var breakUntil: Date?
 
     private var tracker = WorkContextTracker()
     private var strikes: [Strike] = []
     private var unitID: UUID?
     private var unitStartedAt = Date()
+    private var lastSavedOnTask: WorkContext?
+    private var lastVisionVerdict: VisionVerdict?
     private var roastPool = RoastPool()
     private var poolRefillInFlight = false
     private var recentLines: [String] = []
@@ -104,7 +134,7 @@ final class FeedEnforcementController: ObservableObject {
     private var activationObserver: NSObjectProtocol?
     private var lastBackupCloseAt: Date?
 
-    private lazy var claude = ClaudeClient(apiKeyProvider: { APIKeyStore.load() })
+    private var claude: ClaudeClient { app.textClient }
     private let ownBundleID = Bundle.main.bundleIdentifier
 
     init(app: MenuAppState) {
@@ -162,7 +192,22 @@ final class FeedEnforcementController: ObservableObject {
         if let list = try? store.fetchSetting(key: "off_limits_browsers", as: [String].self) {
             offLimitsText = list.joined(separator: "\n")
         }
+        if (try? store.fetchSetting(key: "off_limits_mail_added", as: Bool.self)) != true {
+            if !offLimitsBundleIDs.contains(where: { $0.lowercased() == "com.apple.mail" }) {
+                offLimitsText += (offLimitsText.isEmpty || offLimitsText.hasSuffix("\n") ? "" : "\n") + "com.apple.mail"
+                try? store.saveSetting(key: "off_limits_browsers", value: offLimitsBundleIDs)
+            }
+            try? store.saveSetting(key: "off_limits_mail_added", value: true)
+        }
         recentLines = (try? store.fetchSetting(key: "recent_roast_lines", as: [String].self)) ?? []
+        readLaterEnabled = (try? store.fetchSetting(key: "read_later_enabled", as: Bool.self)) ?? false
+        siteLimits = (try? store.fetchSetting(key: "site_limits", as: [String: SiteLimit].self)) ?? [:]
+    }
+
+    func setReadLaterEnabled(_ enabled: Bool) {
+        readLaterEnabled = enabled
+        try? app.store?.saveSetting(key: "read_later_enabled", value: enabled)
+        pushEnforcementState()
     }
 
     func saveSettings() {
@@ -174,6 +219,15 @@ final class FeedEnforcementController: ObservableObject {
             try store.saveSetting(key: "off_limits_browsers", value: offLimitsBundleIDs)
         } catch {
             app.productError = "Could not save blocking settings: \(error)"
+        }
+    }
+
+    func saveAPIKey(_ key: String, for provider: TextProvider) {
+        if APIKeyStore.save(key, for: provider) {
+            apiKeyStatus = APIKeyStore.source
+            refillRoastPoolIfNeeded()
+        } else {
+            app.productError = "Could not save the API key to the Keychain."
         }
     }
 
@@ -194,73 +248,91 @@ final class FeedEnforcementController: ObservableObject {
 
     // MARK: Day state and units (R1: "monitoring on with a goal" is the unit)
 
-    var dayState: DayState {
-        if let breakUntil, Date() < breakUntil, !app.monitoringPaused { return .breakTime }
-        let now = Date()
-        let windowActive = app.schedule.windows.isEmpty || app.schedule.activeWindow(at: now) != nil || app.manualMonitoringEnabled
-        return DayStateResolver.resolveR1(
-            monitoringPaused: app.monitoringPaused,
-            hasGoal: app.currentGoal != nil,
-            monitoringWindowActive: windowActive
-        )
-    }
+    /// R2: the day-state machine drives enforcement (spec §4.1).
+    var dayState: DayState { app.day.currentState() }
 
-    var unitGoal: String { app.currentGoal?.primaryGoal ?? "today's goal" }
+    var activeUnit: WorkUnit? { app.day.activeUnit }
+
+    var unitGoal: String { activeUnit.map { $0.goal.isEmpty ? $0.title : $0.goal } ?? "the next session" }
 
     var unitStrikes: [Strike] {
         guard let unitID else { return [] }
         return StrikePolicy.strikesInUnit(strikes, unitID: unitID, unitStartedAt: effectiveUnitStart)
     }
 
-    private var effectiveUnitStart: Date {
-        StrikePolicy.pseudoUnitStart(goalSetAt: unitStartedAt, now: Date())
-    }
+    private var effectiveUnitStart: Date { unitStartedAt }
 
-    /// Starts a new pseudo-unit when the goal changes or a break ends.
+    /// Follows the active unit: strikes, the roast pool and "where you left off" are per unit.
     private func syncUnit() {
-        if let breakUntil, Date() >= breakUntil {
-            self.breakUntil = nil
-            unitStartedAt = Date()
-            app.appendLog("Break over: strikes reset.")
-        }
-        guard let goal = app.currentGoal else {
+        guard let unit = activeUnit else {
             unitID = nil
             return
         }
-        if unitID != goal.id {
-            let saved = try? app.store?.fetchSetting(key: "r1_unit", as: R1UnitRecord.self)
-            unitID = goal.id
-            unitStartedAt = saved?.goalID == goal.id ? saved!.startedAt : Date()
-            try? app.store?.saveSetting(key: "r1_unit", value: R1UnitRecord(goalID: goal.id, startedAt: unitStartedAt))
-            roastPool.reset(unitID: goal.id)
+        if unitID != unit.id {
+            unitID = unit.id
+            unitStartedAt = unit.actualStart ?? Date()
+            if let saved = unit.lastOnTaskContext, tracker.lastOnTask.map({ $0.at < saved.at }) ?? true {
+                tracker.lastOnTask = saved
+            }
+            roastPool.reset(unitID: unit.id)
             refillRoastPoolIfNeeded()
         }
     }
 
-    private struct R1UnitRecord: Codable {
-        var goalID: UUID
-        var startedAt: Date
+    // MARK: Site limits (opens per hour, minutes per day outside sessions)
+
+    @Published private(set) var siteLimits: [String: SiteLimit] = [:]
+    private var lastPushAt = Date.distantPast
+
+    func limit(for pattern: String) -> SiteLimit { siteLimits[pattern.lowercased()] ?? .standard }
+
+    /// The blocked sites as Settings shows them.
+    var blockedSites: [BlockedSiteSetting] {
+        app.rules.filter(\.isFeedRule).map {
+            BlockedSiteSetting(id: $0.id, pattern: $0.pattern, enabled: $0.enabled, limit: limit(for: $0.pattern))
+        }
     }
 
-    private var workingDayEnd: Date? {
-        let now = Date()
-        guard let window = app.schedule.activeWindow(at: now) else { return nil }
-        let calendar = Calendar.current
-        var end = calendar.date(bySettingHour: window.end.hour, minute: window.end.minute, second: 0, of: now) ?? now
-        if end <= now { end = calendar.date(byAdding: .day, value: 1, to: end) ?? end }
-        return end
+    /// Saves an edited list of blocked sites (the caller has checked the typed sentence if needed).
+    func saveBlockedSites(_ edited: [BlockedSiteSetting]) {
+        let existing = app.rules.filter(\.isFeedRule)
+        for rule in existing where !edited.contains(where: { $0.id == rule.id }) {
+            app.deleteRule(rule)
+        }
+        for site in edited {
+            if var rule = existing.first(where: { $0.id == site.id }) {
+                if rule.enabled != site.enabled {
+                    rule.enabled = site.enabled
+                    try? app.store?.save(rule: rule)
+                }
+            } else {
+                addFeedRule(domain: site.pattern)
+            }
+            siteLimits[site.pattern.lowercased()] = site.limit
+        }
+        try? app.store?.saveSetting(key: "site_limits", value: siteLimits)
+        app.refreshProductData()
+        pushEnforcementState()
+        app.appendLog("Blocked sites saved (\(edited.count) sites).")
+    }
+
+    /// During a session the block lapses 30 minutes after the last update; refresh it each minute.
+    func refreshSessionBlockIfNeeded() {
+        if dayState == .unit, Date().timeIntervalSince(lastPushAt) >= 60 { pushEnforcementState() }
     }
 
     /// Recomputes the extension's state; the bridge delivers it only when it changed.
     func pushEnforcementState() {
         syncUnit()
-        let state = EnforcementStateMessage.make(
+        lastPushAt = Date()
+        var state = EnforcementStateMessage.make(
             dayState: dayState,
             rules: app.rules,
             now: Date(),
-            workingDayEnd: workingDayEnd,
+            limits: siteLimits,
             allowedDomains: dayState == .breakTime ? FeedBlockingDefaults.messagingDomains : []
         )
+        state.saveReadAfter = readLaterEnabled
         app.bridgeService.updateEnforcementState(state)
     }
 
@@ -275,6 +347,8 @@ final class FeedEnforcementController: ObservableObject {
             handleNavigationBlocked(message)
         case .activateTabResult(let result):
             if !result.success { app.appendLog("Vivaldi could not activate the tab: \(result.error ?? "unknown")") }
+        case .agentEvent(let message):
+            app.buddy.apply(message)
         case .activeTabChanged, .closeTabResult:
             break
         }
@@ -287,6 +361,16 @@ final class FeedEnforcementController: ObservableObject {
             readAfter = (try? app.store?.fetchReadAfter()) ?? readAfter
         }
         guard message.trigger != .sweep, message.trigger != .sync else { return }
+        if message.trigger == .budget {
+            // Outside a session: no strike, just say why the tab went away.
+            let name = message.domain.hasPrefix("www.") ? String(message.domain.dropFirst(4)) : message.domain
+            let why = message.detail ?? "limit reached"
+            lastStatus = "Closed \(name): \(why)"
+            app.appendLog("Budget closed \(message.url) (\(why)).")
+            app.buddy.noticed("\(name): \(why).")
+            Task { await app.notifications?.deliver(identifier: "budget-\(name)", title: "\(name) closed", body: "\(why.prefix(1).uppercased() + why.dropFirst()). It opens again later.") }
+            return
+        }
         lastStatus = "Closed \(message.domain)"
         app.appendLog("Extension closed \(message.url)\(message.savedToReadAfter ? " (saved to read-after)" : "").")
         registerStrike(
@@ -306,7 +390,7 @@ final class FeedEnforcementController: ObservableObject {
             bundleID: bundleID,
             dayState: dayState,
             offLimitsBundleIDs: offLimitsBundleIDs,
-            allowedApps: [],
+            allowedApps: activeUnit?.allowedApps ?? [],
             ownBundleID: ownBundleID,
             priorAttemptsThisUnit: unitID.map {
                 StrikePolicy.priorBrowserAttempts(strikes, unitID: $0, unitStartedAt: effectiveUnitStart)
@@ -325,7 +409,7 @@ final class FeedEnforcementController: ObservableObject {
             case .none:
                 break
             }
-            registerStrike(source: .browserApp, target: bundleID, ruleID: nil, headline: "Vivaldi only during units")
+            registerStrike(source: .browserApp, target: bundleID, ruleID: nil, headline: "\(name) is off-limits during sessions")
             return
         }
         // Event-driven sampling so returns and drift register immediately (spec §5).
@@ -345,8 +429,14 @@ final class FeedEnforcementController: ObservableObject {
         let before = tracker
         tracker.observe(event: event, browserWindowID: windowID, isFeed: feedRule != nil, isOffLimitsBrowser: isOffLimits, ownBundleID: ownBundleID)
         if tracker != before { try? app.store?.saveSetting(key: "work_context_tracker", value: tracker) }
+        if let onTask = tracker.lastOnTask, onTask != lastSavedOnTask, dayState == .unit {
+            lastSavedOnTask = onTask
+            app.day.recordOnTaskContext(onTask)
+        }
 
         detectReturn(event: event, isFeed: feedRule != nil)
+        enforceTitleRules(event: event, observation: observation)
+        app.buddy.observe(activity: feedRule != nil ? .distracted : event.state)
 
         // Backup for Layer 1: if the extension is not connected, close a feed tab from the app.
         if let feedRule, dayState.blocksFeeds, FeedBlockingDefaults.isVivaldi(event.appBundleID),
@@ -361,6 +451,41 @@ final class FeedEnforcementController: ObservableObject {
         }
     }
 
+    // MARK: Layer 3 backstop (spec §7.4)
+
+    /// Instant-block title rules: hide the app and show the card.
+    private func enforceTitleRules(event: ActivityEvent, observation: ObservationMetadata) {
+        guard dayState.blocksFeeds, event.appBundleID != ownBundleID,
+              !(activeUnit?.allowedApps.contains { $0.lowercased() == event.appBundleID.lowercased() } ?? false),
+              let rule = TitleBlockPolicy.match(rules: app.rules, bundleID: event.appBundleID, windowTitle: observation.windowTitle) else { return }
+        if let running = NSRunningApplication(processIdentifier: pid_t(observation.processID)) {
+            running.hide()
+            app.appendLog("Hid \(observation.appName): window title matched “\(rule.pattern)”.")
+        }
+        registerStrike(source: .title, target: event.appBundleID, ruleID: rule.id, headline: "“\(rule.pattern)” is blocked during the day")
+    }
+
+    /// Local vision result for an uncovered app or page during a unit.
+    func visionResult(_ classification: ClassificationResult, observation: ObservationMetadata) {
+        let verdict = VisionVerdict(category: classification.category, confidence: classification.confidence, at: Date())
+        defer { lastVisionVerdict = verdict }
+        guard dayState == .unit, observation.appBundleID != ownBundleID,
+              !(activeUnit?.allowedApps.contains { $0.lowercased() == observation.appBundleID.lowercased() } ?? false),
+              matchingFeedRule(observation) == nil,
+              VisionBackstopPolicy.shouldAct(current: verdict, previous: lastVisionVerdict) else { return }
+        let target: String
+        if FeedBlockingDefaults.isVivaldi(observation.appBundleID), let tabID = observation.browserTabID, let domain = observation.domain {
+            _ = app.bridgeService.queueCloseTab(tabID: tabID, expectedDomain: domain)
+            target = domain
+        } else {
+            NSRunningApplication(processIdentifier: pid_t(observation.processID))?.hide()
+            target = observation.appBundleID
+        }
+        app.appendLog(String(format: "Vision backstop: %@ looked like %@ (%.2f).", target, classification.category.rawValue, classification.confidence))
+        registerStrike(source: .vision, target: target, ruleID: nil, headline: "This looked like a feed")
+        lastVisionVerdict = nil
+    }
+
     private func matchingFeedRule(_ observation: ObservationMetadata) -> Rule? {
         guard observation.domain != nil || observation.url != nil else { return nil }
         return app.rules.first { $0.enabled && $0.isFeedRule && $0.matches(observation) }
@@ -370,18 +495,24 @@ final class FeedEnforcementController: ObservableObject {
         let context = tracker.best(now: event.observedAt)
         guard ReturnDetector.isReturn(event: event, context: context, isFeed: isFeed) else { return }
         let window: TimeInterval = 15 * 60
+        var returnedNow = false
         for index in strikes.indices {
             guard let shown = strikes[index].cardShownAt,
                   strikes[index].returnedAt == nil,
                   event.observedAt >= shown,
                   event.observedAt.timeIntervalSince(shown) <= window else { continue }
             strikes[index].recordReturn(at: event.observedAt)
+            returnedNow = true
             try? app.store?.save(strike: strikes[index])
             if let seconds = strikes[index].timeToReturnSeconds {
                 app.appendLog(String(format: "Returned to work %.0f s after the card.", seconds))
             }
         }
         todayStrikes = strikes
+        if returnedNow {
+            app.buddy.returned()
+            app.timelapse.mark(.returned, at: event.observedAt)
+        }
         // The card closes on its own when the user is back, but stays readable for a moment first.
         if let strikeID = card.strikeID,
            let strike = strikes.first(where: { $0.id == strikeID }),
@@ -409,6 +540,7 @@ final class FeedEnforcementController: ObservableObject {
             strikes.append(created)
             todayStrikes = strikes
             try? app.store?.save(strike: created)
+            app.day.recordStrike()
             strikeNumber = number
             strike = created
         }
@@ -420,6 +552,8 @@ final class FeedEnforcementController: ObservableObject {
         remember(line)
 
         showCard(strike: strike, kind: kind, line: line, fromModel: pooled != nil, attempted: displayName(forTarget: target), headline: headline)
+        app.buddy.noticed(line.title)
+        if strike != nil { app.timelapse.mark(.strike, at: now) }
 
         if let strike {
             let intervention = StoredIntervention(
@@ -453,12 +587,22 @@ final class FeedEnforcementController: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         let minutesIn = Int(now.timeIntervalSince(effectiveUnitStart) / 60)
+        let units = app.day.units
+        let waiting = app.buddy.agentsWaiting
         return RoastContext(
             unitGoal: unitGoal,
+            firstStep: activeUnit?.firstStep,
             minutesIntoUnit: minutesIn,
+            minutesLeft: activeUnit.flatMap { unit -> Int? in
+                let left = Int(unit.dueEnd.timeIntervalSince(now) / 60)
+                return left > 0 ? left : nil  // past the plan there is no "minutes left"
+            },
             strikeNumber: strikeNumber,
             attempted: attempted,
             timeOfDay: formatter.string(from: now),
+            unitsDoneToday: units.isEmpty ? nil : units.filter { $0.status == .done || $0.status == .partial }.count,
+            unitsPlannedToday: units.isEmpty ? nil : units.filter { $0.status != .skipped }.count,
+            agentsWaiting: waiting > 0 ? waiting : nil,
             roastIntensity: roastIntensity,
             coachingPrompt: app.coachingPrompt,
             recentLinesToAvoid: recentLines
@@ -475,7 +619,7 @@ final class FeedEnforcementController: ObservableObject {
         card.strikeID = strike?.id
         card.mode = kind == .blocker ? .blocker : .roast
         card.goal = unitGoal
-        card.firstStep = nil
+        card.firstStep = activeUnit?.firstStep
         card.leftOff = tracker.best(now: Date())?.displayText(now: Date())
         card.roast = line
         card.roastIsFromModel = fromModel
@@ -564,7 +708,7 @@ final class FeedEnforcementController: ObservableObject {
         card.blockerInFlight = true
         let request = BlockerRequest(
             unitGoal: unitGoal,
-            firstStep: nil,
+            firstStep: activeUnit?.firstStep,
             chip: chip,
             text: text,
             minutesIntoUnit: Int(Date().timeIntervalSince(effectiveUnitStart) / 60),
@@ -614,36 +758,28 @@ final class FeedEnforcementController: ObservableObject {
         }
     }
 
-    /// The goal rewrite is a proposal; it changes the goal only when the user accepts it.
+    /// The goal rewrite is a proposal; it changes the unit goal only when the user accepts it.
     func acceptGoalRewrite() {
-        guard var response = card.blockerResponse, let rewrite = response.proposedGoalRewrite, let goal = app.currentGoal else { return }
-        app.saveGoal(
-            primary: rewrite,
-            secondaryText: goal.secondaryGoals.joined(separator: "\n"),
-            supportingText: goal.acceptableSupportingActivities.joined(separator: "\n"),
-            completion: goal.completionPercentage
-        )
+        guard var response = card.blockerResponse, let rewrite = response.proposedGoalRewrite else { return }
+        app.day.rewriteActiveUnitGoal(rewrite)
         response.accepted = true
         try? app.store?.save(blockerResponse: response)
         card.blockerResponse = response
         card.goal = unitGoal
     }
 
-    /// "Tired": end this stretch and take a real break. Feeds and other browsers stay blocked.
-    func takeBreak(minutes: Int = 10) {
-        breakUntil = Date().addingTimeInterval(TimeInterval(minutes * 60))
+    /// "Tired": check the unit in as partly done and start its break now. Feeds and other browsers
+    /// stay blocked during the break.
+    func takeBreak() {
         closeCard(outcome: .blocker)
-        pushEnforcementState()
-        app.appendLog("Break started for \(minutes) minutes after a blocker check-in.")
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(minutes * 60 + 1)) { [weak self] in
-            self?.pushEnforcementState()
-        }
+        app.day.tiredBreak()
+        app.appendLog("Break started early after a blocker check-in.")
     }
 
     // MARK: Roast generation (spec §12.2)
 
     private func refillRoastPoolIfNeeded() {
-        guard let unitID, roastPool.needsRefill, !poolRefillInFlight, claude.hasAPIKey, app.currentGoal != nil else { return }
+        guard let unitID, roastPool.needsRefill, !poolRefillInFlight, claude.hasAPIKey, activeUnit != nil else { return }
         poolRefillInFlight = true
         let context = roastContext(attempted: nil, strikeNumber: nil)
         let model = roastModel
@@ -662,7 +798,7 @@ final class FeedEnforcementController: ObservableObject {
                     timeout: 60
                 )
                 roastPool.add(batch.roasts, unitID: unitID)
-                app.appendLog("Pre-generated \(batch.roasts.filter(RoastValidator.isValid).count) roasts for this unit.")
+                app.appendLog("Pre-generated \(batch.roasts.filter(RoastValidator.isValid).count) roasts for this session.")
             } catch {
                 app.appendLog("Roast pre-generation failed; templates will be used: \(error)")
             }
@@ -720,6 +856,46 @@ final class FeedEnforcementController: ObservableObject {
         }
     }
 
+    func addTitleRule(keyword: String) {
+        let cleaned = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        do {
+            let rule = try Rule(type: .titleKeywordBlacklist, pattern: cleaned, matchMode: .substring, category: .socialMedia, instantBlock: true)
+            try app.store?.save(rule: rule)
+            app.refreshProductData()
+        } catch {
+            app.productError = "Could not add title rule: \(error)"
+        }
+    }
+
+    // MARK: Suggested feed domains (spec §7.1)
+
+    @Published var suggestedDomains: [String] = []
+    private var suggestionsAnnounced: Set<String> = []
+
+    func refreshSuggestions() {
+        let since = Date().addingTimeInterval(-24 * 60 * 60)
+        let events = app.snapshot.activityEvents.filter { $0.observedAt >= since && FeedBlockingDefaults.isVivaldi($0.appBundleID) }
+        let dismissed = Set((try? app.store?.fetchSetting(key: "dismissed_feed_suggestions", as: [String].self)) ?? [])
+        suggestedDomains = FeedSuggestionDetector.candidates(
+            events: events,
+            strikes: strikes.filter { $0.at >= since },
+            feedPatterns: app.rules.filter(\.isFeedRule).map(\.pattern),
+            dismissed: dismissed
+        )
+        if let first = suggestedDomains.first(where: { !suggestionsAnnounced.contains($0) }) {
+            suggestionsAnnounced.insert(first)
+            app.buddy.say("You keep bouncing to \(first). Block it too? It's in Settings → Blocking.", mood: .noticed, seconds: 10)
+        }
+    }
+
+    func dismissSuggestion(_ domain: String) {
+        var dismissed = (try? app.store?.fetchSetting(key: "dismissed_feed_suggestions", as: [String].self)) ?? []
+        dismissed.append(domain)
+        try? app.store?.saveSetting(key: "dismissed_feed_suggestions", value: dismissed)
+        suggestedDomains.removeAll { $0 == domain }
+    }
+
     func setRule(_ rule: Rule, enabled: Bool) {
         var updated = rule
         updated.enabled = enabled
@@ -770,7 +946,7 @@ struct ReminderCardView: View {
                 }
                 Spacer()
                 if let strike = card.strikeNumber {
-                    Text("Strike \(strike) this unit").font(.caption).foregroundStyle(.secondary)
+                    Text("Strike \(strike) this session").font(.caption).foregroundStyle(.secondary)
                 }
             }
 
@@ -845,7 +1021,7 @@ struct ReminderCardView: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.blue.opacity(0.10)))
                 HStack {
                     if response.chip == .tired {
-                        Button("Take a 10-minute break") { controller.takeBreak() }
+                        Button("Take my break now") { controller.takeBreak() }
                     }
                     Spacer()
                     Button("Back to it") { controller.backToIt() }
@@ -891,26 +1067,39 @@ private struct FlowChips: View {
 struct BlocklistSettingsView: View {
     @ObservedObject var state: MenuAppState
     @ObservedObject var feed: FeedEnforcementController
-    @State private var newDomain = ""
-    @State private var apiKey = ""
+    @State private var newTitleKeyword = ""
 
     var body: some View {
         Form {
-            Section("Feed sites (closed instantly during the working day)") {
-                ForEach(state.rules.filter(\.isFeedRule), id: \.id) { rule in
-                    HStack {
-                        Toggle(isOn: Binding(get: { rule.enabled }, set: { feed.setRule(rule, enabled: $0) })) {
-                            Text(rule.pattern).bold()
+            BlockedSitesSection(feed: feed)
+            if !feed.suggestedDomains.isEmpty {
+                Section("Suggested: sites you keep bouncing to near blocked feeds") {
+                    ForEach(feed.suggestedDomains, id: \.self) { domain in
+                        HStack {
+                            Text(domain).bold()
+                            Spacer()
+                            Button("Block") { feed.addFeedRule(domain: domain); feed.dismissSuggestion(domain) }
+                            Button("Not a feed") { feed.dismissSuggestion(domain) }
                         }
+                    }
+                }
+            }
+            Section("Window-title keywords (any app except Vivaldi: hidden on match)") {
+                ForEach(state.rules.filter { $0.instantBlock && $0.type == .titleKeywordBlacklist }, id: \.id) { rule in
+                    HStack(spacing: 12) {
+                        Toggle("", isOn: Binding(get: { rule.enabled }, set: { feed.setRule(rule, enabled: $0) }))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        Text(rule.pattern).fontWeight(.medium).foregroundStyle(rule.enabled ? .primary : .secondary)
                         Spacer()
-                        Text("\(feed.attempts(for: rule)) attempts / 7 days").font(.caption).foregroundStyle(.secondary)
                         Button(role: .destructive) { state.deleteRule(rule) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
                     }
                 }
                 HStack {
-                    TextField("Add a site, e.g. youtube.com", text: $newDomain)
-                        .onSubmit { add() }
-                    Button("Add") { add() }.disabled(newDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+                    TextField("Add a keyword, e.g. Reddit", text: $newTitleKeyword)
+                        .onSubmit { feed.addTitleRule(keyword: newTitleKeyword); newTitleKeyword = "" }
+                    Button("Add") { feed.addTitleRule(keyword: newTitleKeyword); newTitleKeyword = "" }
+                        .disabled(newTitleKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             Section("Today") {
@@ -919,32 +1108,34 @@ struct BlocklistSettingsView: View {
                 LabeledContent("Median time to return", value: feed.medianTimeToReturnToday.map { String(format: "%.0f s", $0) } ?? "—")
                 LabeledContent("Extension", value: feed.lastStatus)
             }
-            Section("Other browsers (hidden, then quit, during units)") {
+            Section("Off-limits apps during sessions (other browsers, Mail, …)") {
                 TextEditor(text: $feed.offLimitsText)
                     .font(.system(.caption, design: .monospaced))
                     .frame(minHeight: 120)
-                Text("One bundle ID per line. Vivaldi is never blocked. Quitting is always a normal quit, never forced.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Roasts and Claude API") {
-                Picker("Roast intensity", selection: $feed.roastIntensity) {
-                    Text("1 · dry").tag(1)
-                    Text("2 · cheeky").tag(2)
-                    Text("3 · founder-ego").tag(3)
-                }
-                .pickerStyle(.segmented)
-                TextField("Roast model", text: $feed.roastModel)
-                TextField("Blocker model", text: $feed.blockerModel)
-                LabeledContent("API key", value: feed.apiKeyStatus)
                 HStack {
-                    SecureField("Paste an Anthropic API key to store it in the Keychain", text: $apiKey)
-                    Button("Save key") { feed.saveAPIKey(apiKey); apiKey = "" }.disabled(apiKey.isEmpty)
+                    Menu("Add a running app") {
+                        ForEach(OffLimitsAppChoices.running(excluding: feed.offLimitsBundleIDs), id: \.bundleID) { choice in
+                            Button(choice.name) {
+                                feed.offLimitsText += (feed.offLimitsText.hasSuffix("\n") || feed.offLimitsText.isEmpty ? "" : "\n") + choice.bundleID
+                                feed.saveSettings()
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    Button("Save") { feed.saveSettings(); feed.pushEnforcementState() }
                 }
-                Text("Without a key, cards use the built-in roast templates. Screenshots never go to the API.")
+                Text("One bundle ID per line. Opening one during a session hides it and shows the reminder card; opening it again in the same session quits it (a normal quit, never forced). A session's allowed apps and Vivaldi are never blocked.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Save blocking settings") { feed.saveSettings(); feed.pushEnforcementState() }
             }
-            Section("Read after (\(feed.readAfter.count))") {
+            Section("Read later") {
+                Toggle("Save specific posts from blocked sites to Read later", isOn: Binding(
+                    get: { feed.readLaterEnabled }, set: { feed.setReadLaterEnabled($0) }
+                ))
+                Text("Off: blocked pages are just closed. The list shows at the end of Today when it has anything in it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if feed.readLaterEnabled {
+            Section("Read later list (\(feed.readAfter.count))") {
                 if feed.readAfter.isEmpty {
                     Text("Specific posts you tried to open during work land here.").foregroundStyle(.secondary)
                 }
@@ -960,12 +1151,261 @@ struct BlocklistSettingsView: View {
                     }
                 }
             }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { feed.refreshSuggestions() }
+    }
+
+}
+
+
+// MARK: - Settings: AI tab
+
+struct AISettingsView: View {
+    @ObservedObject var state: MenuAppState
+    @ObservedObject var feed: FeedEnforcementController
+    @State private var apiKey = ""
+
+    var body: some View {
+        Form {
+            TextProviderSection(state: state, feed: feed)
+            Section("Anthropic API key") {
+                LabeledContent("Key", value: feed.apiKeyStatus)
+                HStack {
+                    SecureField("Paste an Anthropic API key to store it in the Keychain", text: $apiKey)
+                    Button("Save key") { feed.saveAPIKey(apiKey); apiKey = "" }.disabled(apiKey.isEmpty)
+                }
+            }
+            Section("Roasts and the blocker card") {
+                Picker("Roast intensity", selection: $feed.roastIntensity) {
+                    Text("1 · dry").tag(1)
+                    Text("2 · cheeky").tag(2)
+                    Text("3 · founder-ego").tag(3)
+                }
+                .pickerStyle(.segmented)
+                TextField("Roast model", text: $feed.roastModel)
+                TextField("Blocker model", text: $feed.blockerModel)
+                Text("Without a key, cards use the built-in roast templates. Screenshots never go to any API.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Save") { feed.saveSettings() }
+            }
         }
         .formStyle(.grouped)
     }
+}
+
+// MARK: - Settings: text AI provider
+
+struct TextProviderSection: View {
+    @ObservedObject var state: MenuAppState
+    @ObservedObject var feed: FeedEnforcementController
+    @State private var settings = TextProviderSettings()
+    @State private var openAIKey = ""
+    @State private var testResult: String?
+    @State private var testing = false
+
+    var body: some View {
+        Section("Text AI provider (planning, roasts, blocker card, chat, summaries)") {
+            Picker("Provider", selection: $settings.provider) {
+                ForEach(TextProvider.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            if settings.provider == .anthropic {
+                TextField("Base URL (empty = https://api.anthropic.com)", text: $settings.anthropicBaseURL)
+                LabeledContent("Key", value: "Anthropic key below (\(APIKeyStore.source(.anthropic)))")
+            } else {
+                TextField("Base URL, e.g. https://api.openai.com/v1", text: $settings.openAIBaseURL)
+                TextField("Model (used wherever a feature still names a Claude model)", text: $settings.openAIModel)
+                Toggle("Send reasoning effort (turn off if the model or server rejects it)", isOn: $settings.openAISendsReasoningEffort)
+                LabeledContent("API key", value: APIKeyStore.source(.openAIResponses))
+                HStack {
+                    SecureField("Paste a key for this endpoint (stored in the Keychain)", text: $openAIKey)
+                    Button("Save key") {
+                        feed.saveAPIKey(openAIKey, for: .openAIResponses)
+                        openAIKey = ""
+                    }
+                    .disabled(openAIKey.isEmpty)
+                }
+                Text("Calls POST {base URL}/responses. Works with OpenAI and compatible servers. Screenshots are never sent.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Save provider") { save() }
+                Button("Test connection") { test() }.disabled(testing)
+                if testing { ProgressView().controlSize(.small) }
+            }
+            if let testResult { Text(testResult).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+        }
+        .onAppear { settings = state.textProviderSettings }
+    }
+
+    private func save() {
+        do {
+            try state.store?.saveSetting(key: MenuAppState.textProviderSettingKey, value: settings)
+            testResult = "Saved. \(settings.provider.displayName) is now used for all text features."
+        } catch {
+            testResult = "Could not save: \(error)"
+        }
+    }
+
+    private func test() {
+        save()
+        let client = state.textClient
+        testing = true
+        testResult = nil
+        Task {
+            defer { testing = false }
+            do {
+                let reply = try await client.text(
+                    model: ClaudeClient.defaultModel,
+                    system: "Reply with exactly: ok",
+                    user: "Connection test.",
+                    effort: .low,
+                    maxTokens: 2000,
+                    timeout: 30
+                )
+                testResult = "Connected. Reply: \(reply.prefix(80))"
+            } catch {
+                testResult = "Failed: \(error)"
+            }
+        }
+    }
+}
+
+
+/// Regular apps that are running now, for the off-limits picker.
+enum OffLimitsAppChoices {
+    struct Choice { let name: String; let bundleID: String }
+
+    @MainActor
+    static func running(excluding: [String]) -> [Choice] {
+        let skip = Set(excluding.map { $0.lowercased() })
+        let own = Bundle.main.bundleIdentifier?.lowercased()
+        var seen = Set<String>()
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app -> Choice? in
+                guard let id = app.bundleIdentifier, !skip.contains(id.lowercased()), id.lowercased() != own,
+                      !FeedBlockingDefaults.isVivaldi(id), seen.insert(id).inserted else { return nil }
+                return Choice(name: app.localizedName ?? id, bundleID: id)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+
+/// Blocked sites: closed outright during sessions; otherwise allowed a few opens per hour and some
+/// minutes per day. Edits are drafted and saved together; anything laxer needs the typed sentence.
+struct BlockedSitesSection: View {
+    @ObservedObject var feed: FeedEnforcementController
+    @State private var draft: [BlockedSiteSetting] = []
+    @State private var saved: [BlockedSiteSetting] = []
+    @State private var newDomain = ""
+    @State private var confirming = false
+    @State private var typed = ""
+
+    private var changed: Bool { draft != saved }
+    private var loosens: Bool { BlockedSiteChanges.loosens(saved: saved, edited: draft) }
+
+    var body: some View {
+        Section {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                GridRow {
+                    Text("On").gridColumnAlignment(.center)
+                    Text("Site")
+                    Text("Opens / hour").gridColumnAlignment(.trailing)
+                    Text("Minutes / day").gridColumnAlignment(.trailing)
+                    Text("")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach($draft) { $site in
+                    GridRow {
+                        Toggle("", isOn: $site.enabled).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        Text(site.pattern).fontWeight(.medium).lineLimit(1)
+                            .foregroundStyle(site.enabled ? .primary : .secondary)
+                        LimitStepper(value: $site.limit.opensPerHour, range: SiteLimit.opensRange, step: 1)
+                        LimitStepper(value: $site.limit.minutesPerDay, range: SiteLimit.minutesRange, step: 5)
+                        Button(role: .destructive) { draft.removeAll { $0.id == site.id } } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Remove \(site.pattern)")
+                    }
+                }
+            }
+            HStack {
+                TextField("Add a site, e.g. youtube.com", text: $newDomain).onSubmit(add)
+                Button("Add", action: add).disabled(newDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            HStack {
+                if changed {
+                    Text(loosens ? "These changes loosen blocking." : "These changes only tighten blocking.")
+                        .font(.caption).foregroundStyle(loosens ? .orange : .secondary)
+                }
+                Spacer()
+                Button("Revert") { draft = saved }.disabled(!changed)
+                Button("Save") {
+                    if loosens { typed = ""; confirming = true } else { save() }
+                }
+                    .buttonStyle(.borderedProminent).disabled(!changed)
+            }
+        } header: {
+            Text("Blocked sites")
+        } footer: {
+            Text("Closed instantly during a session. The rest of the time each site gets a few opens per hour and some minutes per day (0 means fully blocked); after that it closes until the hour or day rolls over. Pausing turns this off.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear(perform: reload)
+        .sheet(isPresented: $confirming) { confirmSheet }
+    }
+
+    private var confirmSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Loosen blocking?").font(.title3.bold())
+            Text("You're removing or turning off a site, or allowing more opens or minutes. To go ahead, type:")
+            Text(BlockedSiteChanges.confirmationPhrase).font(.callout.monospaced()).textSelection(.disabled)
+                .padding(6).background(RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.1)))
+            TextField("Type the sentence", text: $typed)
+            HStack {
+                Button("Keep my limits") { confirming = false }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Save") { confirming = false; save() }
+                    .disabled(!BlockedSiteChanges.confirmed(typed))
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
 
     private func add() {
-        feed.addFeedRule(domain: newDomain)
+        let cleaned = newDomain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+            .split(separator: "/").first.map(String.init) ?? ""
         newDomain = ""
+        guard !cleaned.isEmpty, !draft.contains(where: { $0.pattern.lowercased() == cleaned }) else { return }
+        draft.append(BlockedSiteSetting(id: UUID(), pattern: cleaned, enabled: true, limit: .standard))
+    }
+
+    private func save() {
+        feed.saveBlockedSites(draft)
+        reload()
+    }
+
+    private func reload() {
+        saved = feed.blockedSites
+        draft = saved
+    }
+}
+
+/// A compact number with − / + buttons, right-aligned.
+private struct LimitStepper: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let step: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(value)").monospacedDigit().frame(minWidth: 26, alignment: .trailing)
+            Stepper("", value: $value, in: range, step: step).labelsHidden()
+        }
     }
 }

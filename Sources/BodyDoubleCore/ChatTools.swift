@@ -6,6 +6,9 @@ public enum ChatProposalKind: String, Codable, Sendable {
     case scheduleChange = "schedule_change"
     case coachingSettingsChange = "coaching_settings_change"
     case dataDeletion = "data_deletion"
+    case unitChange = "unit_change"
+    case replan
+    case blocklistRule = "blocklist_rule"
 }
 
 public struct ChatWriteProposal: Codable, Equatable, Sendable {

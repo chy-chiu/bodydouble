@@ -98,10 +98,81 @@ public struct EnforcementFeedRule: Codable, Equatable, Sendable {
     public var matchMode: String
     /// `domain` matches the hostname; `url` matches the full URL.
     public var target: String
+    /// Outside sessions the site is allowed until one of these runs out.
+    public var opensPerHour: Int?
+    public var minutesPerDay: Int?
+
+    public init(id: String, pattern: String, matchMode: String, target: String, opensPerHour: Int? = nil, minutesPerDay: Int? = nil) {
+        self.id = id
+        self.pattern = pattern
+        self.matchMode = matchMode
+        self.target = target
+        self.opensPerHour = opensPerHour
+        self.minutesPerDay = minutesPerDay
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, pattern, target
         case matchMode = "match_mode"
+        case opensPerHour = "opens_per_hour"
+        case minutesPerDay = "minutes_per_day"
+    }
+}
+
+/// How much of a blocked site is allowed outside sessions. During a session it is blocked outright.
+public struct SiteLimit: Codable, Equatable, Sendable {
+    public var opensPerHour: Int
+    public var minutesPerDay: Int
+
+    public static let standard = SiteLimit(opensPerHour: 3, minutesPerDay: 20)
+    public static let opensRange = 0...30
+    public static let minutesRange = 0...240
+
+    public init(opensPerHour: Int, minutesPerDay: Int) {
+        self.opensPerHour = opensPerHour
+        self.minutesPerDay = minutesPerDay
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case opensPerHour = "opens_per_hour"
+        case minutesPerDay = "minutes_per_day"
+    }
+}
+
+/// One blocked site as edited in Settings.
+public struct BlockedSiteSetting: Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var pattern: String
+    public var enabled: Bool
+    public var limit: SiteLimit
+
+    public init(id: UUID, pattern: String, enabled: Bool, limit: SiteLimit) {
+        self.id = id
+        self.pattern = pattern
+        self.enabled = enabled
+        self.limit = limit
+    }
+}
+
+public enum BlockedSiteChanges {
+    /// The sentence to type before saving changes that make blocking laxer.
+    public static let confirmationPhrase = "I am sure I want to modify those settings"
+
+    /// True when `edited` lets anything through that `saved` did not: a site removed or turned
+    /// off, or more opens per hour or minutes per day. Adding sites or lowering limits is not.
+    public static func loosens(saved: [BlockedSiteSetting], edited: [BlockedSiteSetting]) -> Bool {
+        for old in saved where old.enabled {
+            guard let new = edited.first(where: { $0.id == old.id }), new.enabled,
+                  new.pattern.lowercased() == old.pattern.lowercased() else { return true }
+            if new.limit.opensPerHour > old.limit.opensPerHour || new.limit.minutesPerDay > old.limit.minutesPerDay { return true }
+        }
+        return false
+    }
+
+    public static func confirmed(_ typed: String) -> Bool {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
+            == confirmationPhrase.lowercased()
     }
 }
 
@@ -114,6 +185,11 @@ public struct EnforcementStateMessage: Codable, Equatable, Sendable {
     public var feedRules: [EnforcementFeedRule]
     public var listingPatterns: [String]
     public var allowedDomains: [String]
+    /// When false the extension closes feed pages without saving them to Read later.
+    public var saveReadAfter: Bool = true
+    /// "block" during a session (every rule closes instantly until `blockUntil`), else "budget".
+    public var mode: String = "budget"
+    public var blockUntil: Date?
 
     public init(
         active: Bool,
@@ -141,42 +217,63 @@ public struct EnforcementStateMessage: Codable, Equatable, Sendable {
         case feedRules = "feed_rules"
         case listingPatterns = "listing_patterns"
         case allowedDomains = "allowed_domains"
+        case saveReadAfter = "save_read_after"
+        case mode
+        case blockUntil = "block_until"
     }
 
-    /// Builds the state the extension caches. `workingDayEnd` is when enforcement stops if the
-    /// app goes silent: fail-closed during the working day, fail-open after it (spec §7.2).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        protocolVersion = try c.decode(Int.self, forKey: .protocolVersion)
+        active = try c.decode(Bool.self, forKey: .active)
+        dayState = try c.decode(DayState.self, forKey: .dayState)
+        enforcementUntil = try c.decode(Date.self, forKey: .enforcementUntil)
+        feedRules = try c.decode([EnforcementFeedRule].self, forKey: .feedRules)
+        listingPatterns = try c.decode([String].self, forKey: .listingPatterns)
+        allowedDomains = try c.decode([String].self, forKey: .allowedDomains)
+        saveReadAfter = try c.decodeIfPresent(Bool.self, forKey: .saveReadAfter) ?? true
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "budget"
+        blockUntil = try c.decodeIfPresent(Date.self, forKey: .blockUntil)
+    }
+
+    /// Builds the state the extension caches. Blocked sites are enforced all the time: closed
+    /// outright during a session ("block" mode, which lapses 30 minutes after the last update so a
+    /// crashed app cannot block forever), and limited by each site's opens per hour and minutes per
+    /// day otherwise ("budget" mode, kept for a week without the app). Pausing turns both off.
     public static func make(
         dayState: DayState,
         rules: [Rule],
         now: Date,
-        workingDayEnd: Date?,
+        limits: [String: SiteLimit] = [:],
         listingPatterns: [String] = FeedBlockingDefaults.listingPatterns,
         allowedDomains: [String] = []
     ) -> EnforcementStateMessage {
-        let active = dayState.blocksFeeds
-        let feedRules = rules.filter { $0.enabled && $0.isFeedRule }.map {
-            EnforcementFeedRule(
-                id: $0.id.uuidString,
-                pattern: $0.pattern.lowercased(),
-                matchMode: $0.matchMode.rawValue,
-                target: $0.type == .domainBlacklist ? "domain" : "url"
+        let active = dayState != .paused
+        let feedRules = rules.filter { $0.enabled && $0.isFeedRule }.map { rule -> EnforcementFeedRule in
+            let limit = limits[rule.pattern.lowercased()] ?? .standard
+            return EnforcementFeedRule(
+                id: rule.id.uuidString,
+                pattern: rule.pattern.lowercased(),
+                matchMode: rule.matchMode.rawValue,
+                target: rule.type == .domainBlacklist ? "domain" : "url",
+                opensPerHour: limit.opensPerHour,
+                minutesPerDay: limit.minutesPerDay
             )
         }
-        let until: Date
-        if active {
-            let endOfDay = Calendar.current.startOfDay(for: now).addingTimeInterval(24 * 60 * 60)
-            until = max(workingDayEnd ?? endOfDay, now.addingTimeInterval(60))
-        } else {
-            until = now
-        }
-        return EnforcementStateMessage(
+        var message = EnforcementStateMessage(
             active: active,
             dayState: dayState,
-            enforcementUntil: until,
+            enforcementUntil: active ? now.addingTimeInterval(7 * 24 * 3600) : now,
             feedRules: feedRules,
             listingPatterns: listingPatterns,
             allowedDomains: allowedDomains
         )
+        if dayState == .unit {
+            message.mode = "block"
+            message.blockUntil = now.addingTimeInterval(30 * 60)
+        }
+        return message
     }
 }
 
@@ -506,5 +603,79 @@ public struct BlockerResponse: Codable, Equatable, Sendable, Identifiable {
         self.proposedGoalRewrite = rewrite?.isEmpty == false ? rewrite : nil
         self.accepted = accepted
         self.modelID = modelID
+    }
+}
+
+// MARK: - Layer 3 backstop (spec §7.4)
+
+public enum TitleBlockPolicy {
+    /// Instant-block title-keyword rules match window titles of any app except Vivaldi
+    /// (Vivaldi is covered by the extension).
+    public static func match(rules: [Rule], bundleID: String, windowTitle: String?) -> Rule? {
+        guard let title = windowTitle?.lowercased(), !title.isEmpty, !FeedBlockingDefaults.isVivaldi(bundleID) else { return nil }
+        return rules.first { rule in
+            rule.enabled && rule.instantBlock && rule.type == .titleKeywordBlacklist
+                && !rule.pattern.isEmpty && title.contains(rule.pattern.lowercased())
+        }
+    }
+}
+
+public struct VisionVerdict: Equatable, Sendable {
+    public var category: ActivityCategory
+    public var confidence: Double
+    public var at: Date
+
+    public init(category: ActivityCategory, confidence: Double, at: Date) {
+        self.category = category
+        self.confidence = confidence
+        self.at = at
+    }
+
+    public var looksLikeFeedOrEntertainment: Bool {
+        [.socialMedia, .video, .manga, .game].contains(category)
+    }
+}
+
+public enum VisionBackstopPolicy {
+    public static let singleThreshold = 0.9
+    public static let pairThreshold = 0.8
+    /// Two results count as consecutive only if they are this close together.
+    public static let pairWindow: TimeInterval = 90
+
+    /// Act on one result ≥ 0.9, or two consecutive feed/entertainment results ≥ 0.8.
+    public static func shouldAct(current: VisionVerdict, previous: VisionVerdict?) -> Bool {
+        guard current.looksLikeFeedOrEntertainment else { return false }
+        if current.confidence >= singleThreshold { return true }
+        guard current.confidence >= pairThreshold, let previous, previous.looksLikeFeedOrEntertainment,
+              previous.confidence >= pairThreshold, current.at.timeIntervalSince(previous.at) <= pairWindow else { return false }
+        return true
+    }
+}
+
+// MARK: - Suggested feed domains (spec §7.1)
+
+public enum FeedSuggestionDetector {
+    public static let minimumVisits = 3
+    public static let nearStrikeWindow: TimeInterval = 10 * 60
+
+    /// Domains the user drifted to repeatedly near feed strikes (cycling between them and blocked feeds)
+    /// that are not feed rules yet. Each distinct visit is a run of consecutive samples on the domain.
+    public static func candidates(events: [ActivityEvent], strikes: [Strike], feedPatterns: [String], dismissed: Set<String>) -> [String] {
+        let feeds = feedPatterns.map { $0.lowercased() }
+        func isFeed(_ domain: String) -> Bool {
+            feeds.contains { domain == $0 || domain.hasSuffix("." + $0) }
+        }
+        let strikeTimes = strikes.map(\.at)
+        var visits: [String: Int] = [:]
+        var previousDomain: String?
+        for event in events.sorted(by: { $0.observedAt < $1.observedAt }) {
+            let domain = event.domain?.lowercased().replacingOccurrences(of: "www.", with: "")
+            defer { previousDomain = domain }
+            guard let domain, !isFeed(domain), !dismissed.contains(domain), event.state != .onTask,
+                  domain != previousDomain,
+                  strikeTimes.contains(where: { abs($0.timeIntervalSince(event.observedAt)) <= nearStrikeWindow }) else { continue }
+            visits[domain, default: 0] += 1
+        }
+        return visits.filter { $0.value >= minimumVisits }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key)
     }
 }

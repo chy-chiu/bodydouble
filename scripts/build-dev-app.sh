@@ -19,6 +19,7 @@ mkdir -p "$ROOT_DIR/.build/cache" "$ROOT_DIR/.build/module-cache"
 SWIFTPM_CACHE_PATH="$ROOT_DIR/.build/cache" \
 CLANG_MODULE_CACHE_PATH="$ROOT_DIR/.build/module-cache" \
 swift build --disable-sandbox --configuration "$CONFIGURATION" --product "$PRODUCT"
+CLANG_MODULE_CACHE_PATH="$ROOT_DIR/.build/module-cache" swift build --disable-sandbox --configuration "$CONFIGURATION" --product bodydouble-mcp
 
 EXECUTABLE="$ROOT_DIR/.build/arm64-apple-macosx/$CONFIGURATION/$PRODUCT"
 if [[ ! -x "$EXECUTABLE" ]]; then
@@ -32,7 +33,13 @@ fi
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$EXECUTABLE" "$MACOS_DIR/$EXECUTABLE_NAME"
+# Read-only MCP server for other agents (see docs/setup.md); lives next to the app binary.
+MCP_EXECUTABLE="$(dirname "$EXECUTABLE")/bodydouble-mcp"
+if [[ -x "$MCP_EXECUTABLE" ]]; then
+  cp "$MCP_EXECUTABLE" "$MACOS_DIR/bodydouble-mcp"
+fi
 chmod +x "$MACOS_DIR/$EXECUTABLE_NAME"
+cp "$ROOT_DIR/macos/BodyDouble/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,6 +48,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleExecutable</key>
   <string>$EXECUTABLE_NAME</string>
   <key>CFBundleIdentifier</key>
@@ -69,6 +78,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>Local development build.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>BodyDouble may need to communicate with local browser automation during development.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>BodyDouble reads today's events to plan work units around them and writes the unit events it creates.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>BodyDouble can add a small camera picture-in-picture to your work-unit timelapse when you turn it on.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>BodyDouble captures the screen in memory to classify current activity locally.</string>
   <key>NSAppTransportSecurity</key>
@@ -99,6 +112,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Let the app start the local vision model on its own (no environment variables needed) when the
+# inference virtualenv exists. Override with BODYDOUBLE_SIDECAR_PYTHON at launch.
+SIDECAR_PYTHON="${BODYDOUBLE_SIDECAR_PYTHON:-$ROOT_DIR/inference/.venv/bin/python}"
+if [[ -x "$SIDECAR_PYTHON" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :BDSidecarPython string $SIDECAR_PYTHON" "$CONTENTS_DIR/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :BDSidecarModuleRoot string $ROOT_DIR/inference" "$CONTENTS_DIR/Info.plist"
+  echo "Local vision model: will start with $SIDECAR_PYTHON"
+else
+  echo "Local vision model: no inference virtualenv at $SIDECAR_PYTHON; samples no rule covers stay uncertain."
+fi
+
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
 if command -v xattr >/dev/null 2>&1; then
@@ -106,7 +130,15 @@ if command -v xattr >/dev/null 2>&1; then
 fi
 
 if [[ "${BODYDOUBLE_DEV_CODESIGN:-1}" == "1" ]] && command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "$APP_DIR" >/dev/null
+  # A stable identity keeps macOS privacy grants across rebuilds; ad-hoc signing loses them.
+  IDENTITY="${BODYDOUBLE_DEV_SIGN_IDENTITY:-BodyDouble Dev}"
+  if security find-identity -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; then
+    codesign --force --sign "$IDENTITY" "$APP_DIR" >/dev/null
+  else
+    codesign --force --sign - "$APP_DIR" >/dev/null
+    echo "warning: ad-hoc signed. Screen Recording/Accessibility grants reset on every rebuild." >&2
+    echo "         Run scripts/create-dev-signing-identity.sh once to fix that." >&2
+  fi
 fi
 
 echo "$APP_DIR"

@@ -23,13 +23,13 @@ v2 re-aims the product at the user's actual derail pattern (hard moment → "sho
 - [x] Commit the existing v1 code as a baseline.
 - [x] Rewrite SPECIFICATION.md and PLAN.md for v2.
 - [x] Build, tests and native host install verified (2026-12-16): 84 Swift, 10 extension, 19 Python tests pass; `scripts/install-native-host.sh` (no arguments) builds the host, copies it to `~/Library/Application Support/BodyDouble/bin/` and registers it for the fixed extension ID `hgfinjkihkbkeeajdnjcakhbmbcfcjme` (the manifest carries a `key`). A test drives the real host binary through a hello/enforcement_state/navigation_blocked round trip.
-- [ ] User check: load `extension/` unpacked in Vivaldi (allow in Private), run `.build/dev-app/BodyDouble.app`, and confirm Settings → Blocklist shows "Extension 0.2.0 connected".
+- [ ] User check: load `extension/` unpacked in Vivaldi (allow in Private), run `.build/dev-app/BodyDouble.app`, and confirm Settings → Blocking shows "Extension 0.2.0 connected".
 
 ### R1: Feed blocking and the reminder card (highest priority)
 
 Usable on its own before planning exists: treat "monitoring on with a goal" as `unit` state until R2 lands.
 
-- [x] `instant_block` rule flag, migration `002_feed_blocking`, default feed rules seeded once (reddit, HN, x.com, twitter.com), Settings → Blocklist page (enable/disable, add, delete, attempts per rule over 7 days).
+- [x] `instant_block` rule flag, migration `002_feed_blocking`, default feed rules seeded once (reddit, HN, x.com, twitter.com), Settings → Blocking page (enable/disable, add, delete, attempts per rule over 7 days).
 - [x] Extension: cache enforcement state in `chrome.storage.local`; close matching tabs on `webNavigation.onBeforeNavigate`, `tabs.onUpdated` URL changes and `onHistoryStateUpdated` (SPA); sweep open tabs when enforcement starts or rules change; `enforcement_until` expiry.
 - [x] Extension: listing-vs-item URL classification and read-after saving (kept locally too, synced on reconnect with trigger `sync`); `navigation_blocked`, `hello`, `activate_tab` messages; `webNavigation` and `storage` permissions.
 - [x] App: `enforcement_state` sent on `hello` and whenever it changes (pause, goal, rules, schedule, break).
@@ -40,10 +40,10 @@ Usable on its own before planning exists: treat "monitoring on with a goal" as `
 - [x] Claude API client in Swift (URLSession, `output_config.format` JSON schema, effort per feature, `fallbacks: "default"` refusal fallback, stop_reason checks, Keychain/env API key) plus roasts: 3 pre-generated per unit, specific roast swapped in when a template was shown, 24-template fallback bank, last 20 lines avoided.
 - [x] Time-to-return recording per strike.
 - [x] Tests: extension rule matching, listing patterns, caching/expiry, sweep, read-after; Swift day state, enforcement state, browser policy, strikes, time to return, return detection, migration upgrade from v1, bridge, Claude client (mock transport), roasts and blocker fallbacks.
-- [ ] Suggest new feed domains seen during drift cycling (§7.1, last sentence).
+- [x] Suggest new feed domains seen during drift cycling (§7.1, last sentence).
 - [ ] Manual end-to-end check of the R1 loop in Vivaldi and Safari on the user's machine.
 
-R1 implementation notes (decisions future sessions should keep or revisit in R2):
+R1 implementation notes (the pseudo-unit was replaced by real units in R2):
 
 - **Pseudo-unit.** Until `work_units` exist, the unit id is today's goal id. Strikes reset when the goal changes, after a "Tired" break, or one hour after the pseudo-unit started (`StrikePolicy.pseudoUnitLength`). R2 replaces this with real unit start times.
 - **Where you left off without on-task data.** `on_task` needs allowlist rules or the vision model. `WorkContextTracker` therefore also keeps the last neutral (`uncertain`/`productive_off_task`) context and uses it when there is no recent on-task one. A return is an `on_task` observation or a non-distracted observation back in that same context.
@@ -53,40 +53,54 @@ R1 implementation notes (decisions future sessions should keep or revisit in R2)
 
 ### R2: Planning, units, breaks, calendar
 
-- [ ] `daily_plans`, `work_units`, `breaks`, `pauses`, `day_state_log` migrations and models.
-- [ ] Day-state machine (`off`, `planning`, `unit`, `break`, `gap`, `paused`) driving all enforcement.
-- [ ] First-unlock-of-day trigger; planning window with 5-minute timer, brain dump, model proposal, editing, daily cap.
-- [ ] Plan packing around EventKit calendar events; write and update unit events to the selected (Google-synced) calendar.
-- [ ] Unit lifecycle: call, push, skip with reason, auto-start, end check-in, extend ×2, missed/skip re-flow.
-- [ ] Break overlay with countdown, DM exception (WeChat, Messenger), return call.
-- [ ] Pause (reason, max 30 min) and End day.
-- [ ] On-demand unit hotkey.
-- [ ] Estimate calibration (per-kind multiplier).
-- [ ] Re-plan rest of day with confirmation.
-- [ ] Classification and roasts use the active unit goal.
-- [ ] Shortened-duration developer mode for end-to-end testing.
+- [x] `daily_plans`, `work_units`, `breaks`, `pauses`, `day_state_log` migrations and models.
+- [x] Day-state machine (`off`, `planning`, `unit`, `break`, `gap`, `paused`) driving all enforcement.
+- [x] First-unlock-of-day trigger; planning window with 5-minute timer, brain dump, model proposal, editing, daily cap.
+- [x] Plan packing around EventKit calendar events; write and update unit events to the selected (Google-synced) calendar.
+- [x] Unit lifecycle: call, push, skip with reason, auto-start, end check-in, extend ×2, missed/skip re-flow.
+- [x] Break overlay with countdown, DM exception (WeChat, Messenger), return call.
+- [x] Pause (reason, max 30 min) and End day.
+- [x] On-demand unit hotkey.
+- [x] Estimate calibration (per-kind multiplier).
+- [x] ~~Re-plan rest of day with confirmation.~~ Removed 2026-12-16 at the user's request: one plan per day; change single units instead.
+- [x] Changed 2026-12-16 at the user's request: work units are called **sessions** in the UI. Sessions are open-ended: the planned length only triggers a one-time nudge, the session runs until ended (End Session… in the menu), and its calendar event follows the real start and end. No extend limit, no max-per-day setting.
+- [x] Changed 2026-12-16: **Blocked sites** (was Feed sites) are enforced all the time: closed outright during a session; otherwise each site gets opens per hour (default 3) and minutes per day (default 20), tracked by the extension. Loosening the list needs the typed sentence "I am sure I want to modify those settings"; tightening does not.
+- [x] Changed 2026-12-16: Pause is hidden (hold ⌥ in the menu) and needs a four-word reason and a 20 s wait. Away needs 10 min without input and nobody on camera (checked every 15 s after 1 min without input).
+- [x] Classification and roasts use the active unit goal.
+- [x] Shortened-duration developer mode for end-to-end testing.
 
 ### R3: 2D buddy and agent panel
 
-- [ ] Always-on-top 2D buddy window with states (working, watching, noticed, cheering, break, calling, sleeping) and speech bubble.
-- [ ] Route unit calls, nudges, and short roasts through the bubble; optional TTS for calls.
-- [ ] `scripts/claude-code-hook.sh` and setup docs for Claude Code hooks; socket message type for agent events; fallback `agents.jsonl`.
-- [ ] Agent session state tracking and panel; agent state available to roast context.
-- [ ] Remove SceneKit assistant viewer, Mixamo import, VRM probe and tests.
+- [x] Always-on-top 2D buddy window with states (working, watching, noticed, cheering, break, calling, sleeping) and speech bubble.
+- [x] Route unit calls, nudges, and short roasts through the bubble; optional TTS for calls.
+- [x] `scripts/claude-code-hook.sh` and setup docs for Claude Code hooks; socket message type for agent events; fallback `agents.jsonl`.
+- [x] Agent session state tracking and panel; agent state available to roast context.
+- [x] Remove SceneKit assistant viewer, Mixamo import, VRM probe and tests.
 
 ### R4: Timelapse
 
-- [ ] Per-unit recorder: ScreenCaptureKit main-display frames + optional camera PiP every 2 s, H.264 via AVAssetWriter.
-- [ ] Storage layout, retention cleanup (default 30 days).
-- [ ] Strike/return markers; player with marked scrubber; daily reel.
+- [x] Per-unit recorder: ScreenCaptureKit main-display frames + optional camera PiP every 2 s, H.264 via AVAssetWriter.
+- [x] Storage layout, retention cleanup (default 30 days).
+- [x] Strike/return markers; player with marked scrubber; daily reel.
 
 ### R5: Dashboard and vision backstop
 
-- [ ] Today: units planned/done, median time to return with 7-day trend, strikes by site/hour, estimate accuracy, read-after list, reel, summary.
-- [ ] Week view updated to v2 metrics.
-- [ ] Chat moved to Claude API with new read tools and write proposals (spec §12.5).
-- [ ] Local vision backstop during units for uncovered apps/pages (spec §7.4) and title-keyword instant-block rules.
-- [ ] Remove the Transformers backend; keep MLX and local OpenAI-compatible server.
+- [x] Today: units planned/done, median time to return with 7-day trend, strikes by site/hour, estimate accuracy, read-after list, reel, summary.
+- [x] Week view updated to v2 metrics.
+- [x] Chat moved to Claude API with new read tools and write proposals (spec §12.5).
+- [x] Local vision backstop during units for uncovered apps/pages (spec §7.4) and title-keyword instant-block rules.
+- [x] Remove the Transformers backend; keep MLX and local OpenAI-compatible server.
+
+
+R2–R5 implementation notes (2026-12-16, uncommitted until the user asks):
+
+- **Tests.** 128 Swift tests (planning, packing, lifecycle, calibration, agents incl. a real `--agent-event` socket round trip, timelapse incl. a real 15-frame H.264 encode, v2 metrics, title rules, vision backstop, feed suggestions, the Claude chat tool loop), 17 Python tests.
+- **Not run on the machine yet.** Planning window, calendar sync, break overlay, buddy, timelapse capture and Claude chat have only been built and unit-tested; nobody has clicked through them. The dev app needs `scripts/build-dev-app.sh` and the native host `scripts/install-native-host.sh` again.
+- **Xcode project out of sync.** `macos/BodyDouble.xcodeproj` lacks every R1+ source file. `scripts/build-dev-app.sh` is the working build path.
+- **Pauses do not stop the unit clock.** A unit's due end is `actual_start + planned_minutes` in wall-clock time; a pause during a unit shortens it.
+- **Chat.** With an API key, chat runs a manual tool loop on the Claude API (`ClaudeChat.swift`): read tools return local JSON; `propose_*` tools only set `pendingProposal`, which the user confirms in the Chat window. Without a key the v1 local grounded chat runs. Model setting key `model_chat`.
+- **Vision backstop.** Acts on one local verdict ≥ 0.9 or two ≥ 0.8 within 90 s, for feed/entertainment categories during a unit, outside Vivaldi; it hides the app and shows the card, never quits.
+- **Feed suggestions.** A non-feed Vivaldi domain visited as a separate run ≥ 3 times within 10 minutes of strikes (last 24 h) is suggested in Settings → Blocking and once through the buddy; "Not a feed" dismisses it permanently.
 
 ### R6: Later
 
@@ -106,9 +120,9 @@ R1 implementation notes (decisions future sessions should keep or revisit in R2)
 
 ## Next Best Work
 
-1. R0/R1: user loads the extension and runs the dev app; fix whatever the real Vivaldi/Safari run turns up.
-2. R2: `daily_plans`/`work_units` migrations and the day-state machine, replacing the R1 pseudo-unit.
-3. R2: planning window with Claude planning (reuse `ClaudeClient`, effort `high`).
+1. User runs the dev app for a real day: load the extension, plan, run a unit with developer mode on, take a break, check the buddy, agent panel and timelapse. Fix what that turns up.
+2. Add the R1+ sources to `macos/BodyDouble.xcodeproj`.
+3. Decide whether pauses should extend the active unit.
 
 ## Guardrails
 

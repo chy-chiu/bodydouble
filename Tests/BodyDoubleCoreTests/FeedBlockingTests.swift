@@ -49,35 +49,62 @@ private func event(
 
 // MARK: - Enforcement state
 
-@Test func enforcementStateCarriesOnlyEnabledFeedRulesAndFailsOpenAfterTheWorkingDay() throws {
+@Test func enforcementStateBlocksDuringSessionsAndBudgetsOtherwise() throws {
     var rules = FeedBlockingDefaults.feedRules(createdAt: t0)
     rules[0].enabled = false
     rules.append(try Rule(type: .domainBlacklist, pattern: "youtube.com", matchMode: .exactOrSubdomain))
     rules.append(try Rule(type: .urlKeywordBlacklist, pattern: "/shorts/", matchMode: .substring, instantBlock: true))
-    let dayEnd = t0.addingTimeInterval(4 * 3600)
+    let limits = ["x.com": SiteLimit(opensPerHour: 1, minutesPerDay: 5)]
 
-    let state = EnforcementStateMessage.make(dayState: .unit, rules: rules, now: t0, workingDayEnd: dayEnd)
-    #expect(state.active)
-    #expect(state.enforcementUntil == dayEnd)
-    #expect(state.feedRules.map(\.pattern) == ["news.ycombinator.com", "x.com", "twitter.com", "/shorts/"])
-    #expect(state.feedRules.last?.target == "url")
-    #expect(state.feedRules.first?.matchMode == "exact_or_subdomain")
+    let session = EnforcementStateMessage.make(dayState: .unit, rules: rules, now: t0, limits: limits)
+    #expect(session.active)
+    #expect(session.mode == "block")
+    #expect(session.blockUntil == t0.addingTimeInterval(1800))
+    #expect(session.feedRules.map(\.pattern) == ["news.ycombinator.com", "x.com", "twitter.com", "/shorts/"])
+    #expect(session.feedRules.last?.target == "url")
+    #expect(session.feedRules.first?.matchMode == "exact_or_subdomain")
+    #expect(session.feedRules[1].opensPerHour == 1 && session.feedRules[1].minutesPerDay == 5)
+    #expect(session.feedRules[0].opensPerHour == 3 && session.feedRules[0].minutesPerDay == 20)
 
-    let paused = EnforcementStateMessage.make(dayState: .paused, rules: rules, now: t0, workingDayEnd: dayEnd)
+    for state in [DayState.off, .breakTime, .gap] {
+        let budget = EnforcementStateMessage.make(dayState: state, rules: rules, now: t0)
+        #expect(budget.active && budget.mode == "budget" && budget.blockUntil == nil)
+        #expect(budget.enforcementUntil == t0.addingTimeInterval(7 * 86_400))
+    }
+
+    let paused = EnforcementStateMessage.make(dayState: .paused, rules: rules, now: t0)
     #expect(!paused.active)
     #expect(paused.enforcementUntil == t0)
 
-    let noWindow = EnforcementStateMessage.make(dayState: .unit, rules: rules, now: t0, workingDayEnd: nil)
-    #expect(noWindow.enforcementUntil == Calendar.current.startOfDay(for: t0).addingTimeInterval(86_400))
-
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
-    let json = try #require(try JSONSerialization.jsonObject(with: encoder.encode(state)) as? [String: Any])
+    let json = try #require(try JSONSerialization.jsonObject(with: encoder.encode(session)) as? [String: Any])
     #expect(json["type"] as? String == "enforcement_state")
     #expect(json["day_state"] as? String == "unit")
-    #expect(json["protocol_version"] as? Int == 1)
-    #expect(json["enforcement_until"] is String)
+    #expect(json["mode"] as? String == "block")
+    #expect(json["block_until"] is String)
+    #expect((json["feed_rules"] as? [[String: Any]])?.first?["opens_per_hour"] as? Int == 3)
     #expect((json["listing_patterns"] as? [String])?.contains("/r/[^/]+/?") == true)
+}
+
+@Test func loosenedBlockedSitesNeedTheTypedSentence() {
+    let id = UUID()
+    let saved = [BlockedSiteSetting(id: id, pattern: "x.com", enabled: true, limit: .standard)]
+    var tighter = saved
+    tighter[0].limit.opensPerHour = 1
+    tighter.append(BlockedSiteSetting(id: UUID(), pattern: "reddit.com", enabled: true, limit: .standard))
+    #expect(!BlockedSiteChanges.loosens(saved: saved, edited: tighter))
+    var more = saved
+    more[0].limit.minutesPerDay = 30
+    #expect(BlockedSiteChanges.loosens(saved: saved, edited: more))
+    var off = saved
+    off[0].enabled = false
+    #expect(BlockedSiteChanges.loosens(saved: saved, edited: off))
+    #expect(BlockedSiteChanges.loosens(saved: saved, edited: []))
+    // Turning a disabled site back on is tighter.
+    #expect(!BlockedSiteChanges.loosens(saved: off, edited: saved))
+    #expect(BlockedSiteChanges.confirmed("  i am sure I want to modify those settings. "))
+    #expect(!BlockedSiteChanges.confirmed("I am sure"))
 }
 
 // MARK: - Off-limits browsers
@@ -291,7 +318,7 @@ private func event(
     #expect(service.handleExtensionPayload(hello) == nil)
     #expect(service.extensionVersion == "0.2.0")
 
-    let state = EnforcementStateMessage.make(dayState: .unit, rules: FeedBlockingDefaults.feedRules(createdAt: t0), now: t0, workingDayEnd: nil)
+    let state = EnforcementStateMessage.make(dayState: .unit, rules: FeedBlockingDefaults.feedRules(createdAt: t0), now: t0)
     service.updateEnforcementState(state)
     let first = try #require(service.handleExtensionPayload(poll))
     #expect(try NativeMessagingCodec.messageType(from: first) == .enforcementState)
@@ -461,4 +488,41 @@ private struct MockTransport: HTTPTransport {
     let request = BlockerRequest(unitGoal: "G", firstStep: nil, chip: .boring, text: "   ", minutesIntoUnit: 3, strikes: 3, lastOnTaskContext: nil)
     #expect(request.text == nil)
     #expect(request.chip == "Boring")
+}
+
+// MARK: - Layer 3 backstop and suggestions
+
+@Test func titleRulesMatchNonVivaldiAppsOnly() throws {
+    let rule = try Rule(type: .titleKeywordBlacklist, pattern: "Reddit", matchMode: .substring, category: .socialMedia, instantBlock: true)
+    let plain = try Rule(type: .titleKeywordBlacklist, pattern: "Netflix", matchMode: .substring, category: .video)
+    #expect(TitleBlockPolicy.match(rules: [rule, plain], bundleID: "com.apple.Safari", windowTitle: "r/swift - reddit")?.id == rule.id)
+    #expect(TitleBlockPolicy.match(rules: [rule], bundleID: "com.vivaldi.Vivaldi", windowTitle: "Reddit") == nil)
+    #expect(TitleBlockPolicy.match(rules: [plain], bundleID: "com.apple.Safari", windowTitle: "Netflix") == nil)
+    #expect(TitleBlockPolicy.match(rules: [rule], bundleID: "com.apple.Safari", windowTitle: nil) == nil)
+}
+
+@Test func visionBackstopNeedsHighOrRepeatedConfidence() {
+    let high = VisionVerdict(category: .socialMedia, confidence: 0.92, at: t0)
+    let mid = VisionVerdict(category: .video, confidence: 0.85, at: t0 + 30)
+    let mid2 = VisionVerdict(category: .socialMedia, confidence: 0.82, at: t0 + 60)
+    let work = VisionVerdict(category: .work, confidence: 0.99, at: t0)
+    #expect(VisionBackstopPolicy.shouldAct(current: high, previous: nil))
+    #expect(!VisionBackstopPolicy.shouldAct(current: mid, previous: nil))
+    #expect(VisionBackstopPolicy.shouldAct(current: mid2, previous: mid))
+    #expect(!VisionBackstopPolicy.shouldAct(current: mid2, previous: VisionVerdict(category: .video, confidence: 0.85, at: t0 - 600)))
+    #expect(!VisionBackstopPolicy.shouldAct(current: work, previous: nil))
+    #expect(!VisionBackstopPolicy.shouldAct(current: mid, previous: work))
+}
+
+@Test func feedSuggestionsNeedRepeatedVisitsNearStrikes() {
+    let strikes = [Strike(unitID: UUID(), at: t0, source: .extensionBlock, target: "reddit.com", strikeNumber: 1)]
+    var events: [ActivityEvent] = []
+    for i in 0..<3 {
+        events.append(event("com.vivaldi.Vivaldi", state: .distracted, at: t0 + Double(i) * 120, tab: 1, domain: "www.lobste.rs"))
+        events.append(event("com.vivaldi.Vivaldi", state: .onTask, at: t0 + Double(i) * 120 + 60, tab: 1, domain: "github.com"))
+    }
+    events.append(event("com.vivaldi.Vivaldi", state: .distracted, at: t0 + 30, tab: 1, domain: "old.reddit.com"))
+    #expect(FeedSuggestionDetector.candidates(events: events, strikes: strikes, feedPatterns: ["reddit.com"], dismissed: []) == ["lobste.rs"])
+    #expect(FeedSuggestionDetector.candidates(events: events, strikes: strikes, feedPatterns: ["reddit.com"], dismissed: ["lobste.rs"]).isEmpty)
+    #expect(FeedSuggestionDetector.candidates(events: events, strikes: [], feedPatterns: [], dismissed: []).isEmpty)
 }

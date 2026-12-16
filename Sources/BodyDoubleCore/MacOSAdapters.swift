@@ -41,7 +41,10 @@ public enum MacOSPermissionStatus {
 
 public enum IdleTimeReader {
     public static func idleSeconds() -> TimeInterval {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+        // kCGAnyInputEventType (~0). `.null` is a real event type that never fires, so it reported
+        // time since login and marked every sample idle.
+        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 }
 

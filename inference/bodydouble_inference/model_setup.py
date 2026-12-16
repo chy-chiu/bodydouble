@@ -150,7 +150,7 @@ async def main() -> None:
     list_parser.add_argument("--model-id")
     subparsers.add_parser("status")
     record = subparsers.add_parser("record")
-    record.add_argument("backend", choices=("mlx", "transformers"))
+    record.add_argument("backend", choices=("mlx",))
     record.add_argument("vision_path")
     record.add_argument("text_path")
     subparsers.add_parser("verify")

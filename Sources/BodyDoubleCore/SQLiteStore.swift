@@ -19,17 +19,26 @@ public final class SQLiteStore: @unchecked Sendable {
         return formatter
     }()
 
-    public init(url: URL) throws {
+    /// - Parameter readOnly: open an existing database without creating, migrating or writing
+    ///   (used by the MCP server, which must never change the app's data).
+    public init(url: URL, readOnly: Bool = false) throws {
         self.url = url
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !readOnly {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
 
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+        let flags = readOnly ? SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK,
               let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
             throw SQLiteStoreError.openFailed(message)
         }
         self.db = handle
+        if readOnly {
+            sqlite3_busy_timeout(handle, 2000)
+            return
+        }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         try configure()
         try migrate()
@@ -181,6 +190,11 @@ public final class SQLiteStore: @unchecked Sendable {
             try execute("BEGIN IMMEDIATE TRANSACTION")
             do {
                 for table in [
+                    "day_state_log",
+                    "pauses",
+                    "breaks",
+                    "work_units",
+                    "daily_plans",
                     "blocker_responses",
                     "strikes",
                     "read_after",
@@ -250,17 +264,22 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
-    public func fetchActivityEvents(limit: Int? = nil) throws -> [ActivityEvent] {
+    public func countActivityEvents() throws -> Int {
+        try queue.sync { Int(try query("SELECT COUNT(*) FROM activity_events").first?[0] ?? "0") ?? 0 }
+    }
+
+    public func fetchActivityEvents(limit: Int? = nil, since: Date? = nil) throws -> [ActivityEvent] {
         try queue.sync {
             let sql = """
             SELECT id, observed_at, app_name, app_bundle_id, process_id, window_title, browser_tab_id, url, domain, page_title,
                    idle_seconds, state, category, confidence, goal_relevance, classification_source, reason, goal_id, episode_id,
                    was_corrected, created_at
             FROM activity_events
+            \(since == nil ? "" : "WHERE observed_at >= ?")
             ORDER BY observed_at
             \(limit.map { "LIMIT \($0)" } ?? "")
             """
-            let rows = try query(sql)
+            let rows = try query(sql, since.map { [iso8601.string(from: $0)] } ?? [])
             return try rows.map(decodeActivityEvent)
         }
     }
@@ -392,7 +411,7 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
-    public func fetchEpisodes() throws -> [DistractionEpisode] {
+    public func fetchEpisodes(since: Date? = nil) throws -> [DistractionEpisode] {
         try queue.sync {
             let rows = try query(
                 """
@@ -400,8 +419,10 @@ public final class SQLiteStore: @unchecked Sendable {
                        domain, highest_intervention_stage, time_to_return_seconds, verified_return_at,
                        subsequent_focus_duration_seconds, return_confidence, outcome
                 FROM distraction_episodes
+                \(since == nil ? "" : "WHERE started_at >= ? OR ended_at IS NULL")
                 ORDER BY started_at
-                """
+                """,
+                since.map { [iso8601.string(from: $0)] } ?? []
             )
             return try rows.map { row in
                 guard let id = UUID(uuidString: row[0] ?? ""),
@@ -475,15 +496,17 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
-    public func fetchInterventions() throws -> [StoredIntervention] {
+    public func fetchInterventions(since: Date? = nil) throws -> [StoredIntervention] {
         try queue.sync {
             let rows = try query(
                 """
                 SELECT id, episode_id, created_at, stage, surface, title, message, suggested_next_action,
                        model_id, delivery_success, user_action, unit_id, strike_id
                 FROM interventions
+                \(since == nil ? "" : "WHERE created_at >= ?")
                 ORDER BY created_at
-                """
+                """,
+                since.map { [iso8601.string(from: $0)] } ?? []
             )
             return try rows.map { row in
                 guard let id = UUID(uuidString: row[0] ?? ""),
@@ -731,9 +754,12 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
-    public func fetchHeartbeats() throws -> [Heartbeat] {
+    public func fetchHeartbeats(since: Date? = nil) throws -> [Heartbeat] {
         try queue.sync {
-            let rows = try query("SELECT timestamp, monitoring_state, schedule_active FROM heartbeats ORDER BY timestamp")
+            let rows = try query(
+                "SELECT timestamp, monitoring_state, schedule_active FROM heartbeats \(since == nil ? "" : "WHERE timestamp >= ?") ORDER BY timestamp",
+                since.map { [iso8601.string(from: $0)] } ?? []
+            )
             return rows.map {
                 Heartbeat(
                     timestamp: iso8601.date(from: $0[0] ?? "") ?? Date(timeIntervalSince1970: 0),
@@ -744,14 +770,15 @@ public final class SQLiteStore: @unchecked Sendable {
         }
     }
 
-    public func snapshot() throws -> BodyDoubleSnapshot {
+    /// `since` limits the time-series tables; the live UI only needs the last week.
+    public func snapshot(since: Date? = nil) throws -> BodyDoubleSnapshot {
         BodyDoubleSnapshot(
             goals: try fetchGoals(),
             rules: try fetchRules(),
-            activityEvents: try fetchActivityEvents(),
-            episodes: try fetchEpisodes(),
-            interventions: try fetchInterventions(),
-            heartbeats: try fetchHeartbeats()
+            activityEvents: try fetchActivityEvents(since: since),
+            episodes: try fetchEpisodes(since: since),
+            interventions: try fetchInterventions(since: since),
+            heartbeats: try fetchHeartbeats(since: since)
         )
     }
 
@@ -1124,6 +1151,165 @@ extension SQLiteStore {
                     openedAt: row[5].flatMap { iso8601.date(from: $0) }
                 )
             }
+        }
+    }
+}
+
+// MARK: - R2 day model
+
+extension SQLiteStore {
+    private static let payloadEncoder = JSONEncoder()
+    private static let payloadDecoder = JSONDecoder()
+
+    private func payload<T: Encodable>(_ value: T) throws -> String {
+        guard let json = String(data: try Self.payloadEncoder.encode(value), encoding: .utf8) else {
+            throw SQLiteStoreError.decodeFailed("Could not encode payload.")
+        }
+        return json
+    }
+
+    private func decodePayload<T: Decodable>(_ json: String?, as type: T.Type) throws -> T {
+        guard let data = json?.data(using: .utf8) else { throw SQLiteStoreError.decodeFailed("Missing payload.") }
+        return try Self.payloadDecoder.decode(type, from: data)
+    }
+
+    public func save(plan: DailyPlan) throws {
+        let json = try payload(plan)
+        _ = try queue.sync {
+            try execute(
+                "INSERT OR REPLACE INTO daily_plans (id, local_date, created_at, committed_at, ended_at, payload) VALUES (?, ?, ?, ?, ?, ?)",
+                [plan.id.uuidString, plan.localDate, iso8601.string(from: plan.createdAt),
+                 plan.committedAt.map(iso8601.string) as Any, plan.endedAt.map(iso8601.string) as Any, json]
+            )
+        }
+    }
+
+    /// The most recent plan for a local date ("yyyy-MM-dd").
+    public func fetchPlan(localDate: String) throws -> DailyPlan? {
+        try queue.sync {
+            let rows = try query("SELECT payload FROM daily_plans WHERE local_date = ? ORDER BY created_at DESC LIMIT 1", [localDate])
+            return try rows.first.map { try decodePayload($0[0], as: DailyPlan.self) }
+        }
+    }
+
+    public func fetchPlans(since: Date) throws -> [DailyPlan] {
+        try queue.sync {
+            try query("SELECT payload FROM daily_plans WHERE created_at >= ? ORDER BY created_at", [iso8601.string(from: since)])
+                .map { try decodePayload($0[0], as: DailyPlan.self) }
+        }
+    }
+
+    public func save(unit: WorkUnit) throws {
+        let json = try payload(unit)
+        _ = try queue.sync {
+            try execute(
+                """
+                INSERT OR REPLACE INTO work_units
+                (id, plan_id, position, kind, status, planned_start, actual_start, actual_end, checkin, calendar_event_id, payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [unit.id.uuidString, unit.planID.uuidString, unit.position, unit.kind.rawValue, unit.status.rawValue,
+                 iso8601.string(from: unit.plannedStart), unit.actualStart.map(iso8601.string) as Any,
+                 unit.actualEnd.map(iso8601.string) as Any, unit.checkin?.rawValue as Any,
+                 unit.calendarEventID as Any, json]
+            )
+        }
+    }
+
+    public func save(units: [WorkUnit]) throws {
+        for unit in units { try save(unit: unit) }
+    }
+
+    public func deleteUnit(id: UUID) throws {
+        _ = try queue.sync { try execute("DELETE FROM work_units WHERE id = ?", [id.uuidString]) }
+    }
+
+    public func fetchUnits(planID: UUID) throws -> [WorkUnit] {
+        try queue.sync {
+            try query("SELECT payload FROM work_units WHERE plan_id = ? ORDER BY position", [planID.uuidString])
+                .map { try decodePayload($0[0], as: WorkUnit.self) }
+        }
+    }
+
+    public func fetchUnits(since: Date) throws -> [WorkUnit] {
+        try queue.sync {
+            try query("SELECT payload FROM work_units WHERE planned_start >= ? ORDER BY planned_start", [iso8601.string(from: since)])
+                .map { try decodePayload($0[0], as: WorkUnit.self) }
+        }
+    }
+
+    public func fetchUnit(id: UUID) throws -> WorkUnit? {
+        try queue.sync {
+            try query("SELECT payload FROM work_units WHERE id = ?", [id.uuidString]).first
+                .map { try decodePayload($0[0], as: WorkUnit.self) }
+        }
+    }
+
+    public func save(breakRecord: BreakRecord) throws {
+        let json = try payload(breakRecord)
+        _ = try queue.sync {
+            try execute(
+                "INSERT OR REPLACE INTO breaks (id, unit_id, started_at, planned_end, ended_at, payload) VALUES (?, ?, ?, ?, ?, ?)",
+                [breakRecord.id.uuidString, breakRecord.unitID.uuidString, iso8601.string(from: breakRecord.startedAt),
+                 iso8601.string(from: breakRecord.plannedEnd), breakRecord.endedAt.map(iso8601.string) as Any, json]
+            )
+        }
+    }
+
+    public func fetchBreaks(since: Date) throws -> [BreakRecord] {
+        try queue.sync {
+            try query("SELECT payload FROM breaks WHERE started_at >= ? ORDER BY started_at", [iso8601.string(from: since)])
+                .map { try decodePayload($0[0], as: BreakRecord.self) }
+        }
+    }
+
+    public func save(pause: PauseRecord) throws {
+        _ = try queue.sync {
+            try execute(
+                "INSERT OR REPLACE INTO pauses (id, started_at, planned_end, ended_at, reason) VALUES (?, ?, ?, ?, ?)",
+                [pause.id.uuidString, iso8601.string(from: pause.startedAt), iso8601.string(from: pause.plannedEnd),
+                 pause.endedAt.map(iso8601.string) as Any, pause.reason]
+            )
+        }
+    }
+
+    public func fetchPauses(since: Date) throws -> [PauseRecord] {
+        try queue.sync {
+            let rows = try query(
+                "SELECT id, started_at, planned_end, ended_at, reason FROM pauses WHERE started_at >= ? ORDER BY started_at",
+                [iso8601.string(from: since)]
+            )
+            return try rows.map { row in
+                guard let id = UUID(uuidString: row[0] ?? ""),
+                      let start = iso8601.date(from: row[1] ?? ""),
+                      let end = iso8601.date(from: row[2] ?? "") else {
+                    throw SQLiteStoreError.decodeFailed("Invalid pause row.")
+                }
+                var pause = try PauseRecord(id: id, startedAt: start, minutes: PauseRecord.maximumMinutes, reason: row[4] ?? "pause",
+                                            endedAt: row[3].flatMap { iso8601.date(from: $0) })
+                pause.plannedEnd = end
+                return pause
+            }
+        }
+    }
+
+    public func append(dayStateLog entry: DayStateLogEntry) throws {
+        _ = try queue.sync {
+            try execute(
+                "INSERT INTO day_state_log (id, at, state, reason) VALUES (?, ?, ?, ?)",
+                [entry.id.uuidString, iso8601.string(from: entry.at), entry.state.rawValue, entry.reason]
+            )
+        }
+    }
+
+    public func fetchDayStateLog(since: Date) throws -> [DayStateLogEntry] {
+        try queue.sync {
+            try query("SELECT id, at, state, reason FROM day_state_log WHERE at >= ? ORDER BY at", [iso8601.string(from: since)])
+                .compactMap { row in
+                    guard let id = UUID(uuidString: row[0] ?? ""), let at = iso8601.date(from: row[1] ?? ""),
+                          let state = DayState(rawValue: row[2] ?? "") else { return nil }
+                    return DayStateLogEntry(id: id, at: at, state: state, reason: row[3] ?? "")
+                }
         }
     }
 }

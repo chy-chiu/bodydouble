@@ -204,6 +204,26 @@ public struct RuleEngine: Sendable {
     private func metadataHeuristic(_ observation: ObservationMetadata) -> ClassificationResult? {
         let bundle = observation.appBundleID.lowercased()
         let domain = observation.domain?.lowercased() ?? ""
+        if bundle == "com.apple.loginwindow" || bundle == "com.apple.screensaver.engine" {
+            return ClassificationResult(
+                state: .idle,
+                category: .other,
+                confidence: 1,
+                goalRelevance: 0,
+                source: .metadataHeuristic,
+                reason: "The screen is locked."
+            )
+        }
+        if bundle.hasPrefix("dev.bodydouble") || bundle.hasPrefix("com.bodydouble") {
+            return ClassificationResult(
+                state: .productiveOffTask,
+                category: .system,
+                confidence: 0.9,
+                goalRelevance: 0.3,
+                source: .metadataHeuristic,
+                reason: "BodyDouble itself (planning, check-ins, dashboard)."
+            )
+        }
         if bundle.contains("finder") || bundle.contains("systemsettings") {
             return ClassificationResult(
                 state: .productiveOffTask,

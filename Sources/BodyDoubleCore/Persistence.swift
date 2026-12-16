@@ -13,8 +13,66 @@ public struct DatabaseMigration: Sendable {
 public enum DatabaseMigrations {
     public static let all: [DatabaseMigration] = [
         DatabaseMigration(identifier: "001_initial_schema", sql: initialSchema),
-        DatabaseMigration(identifier: "002_feed_blocking", sql: feedBlockingSchema)
+        DatabaseMigration(identifier: "002_feed_blocking", sql: feedBlockingSchema),
+        DatabaseMigration(identifier: "003_day_model", sql: dayModelSchema)
     ]
+
+    /// v2 R2: daily plans, work units, breaks, pauses and the day-state log.
+    /// Each row keeps the queried fields as columns and the full record as JSON in `payload`.
+    public static let dayModelSchema = """
+    CREATE TABLE daily_plans (
+        id TEXT PRIMARY KEY,
+        local_date TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL,
+        committed_at TIMESTAMP NULL,
+        ended_at TIMESTAMP NULL,
+        payload TEXT NOT NULL
+    );
+    CREATE INDEX daily_plans_local_date ON daily_plans(local_date);
+
+    CREATE TABLE work_units (
+        id TEXT PRIMARY KEY,
+        plan_id TEXT NOT NULL REFERENCES daily_plans(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        planned_start TIMESTAMP NOT NULL,
+        actual_start TIMESTAMP NULL,
+        actual_end TIMESTAMP NULL,
+        checkin TEXT NULL,
+        calendar_event_id TEXT NULL,
+        payload TEXT NOT NULL
+    );
+    CREATE INDEX work_units_plan ON work_units(plan_id, position);
+    CREATE INDEX work_units_start ON work_units(planned_start);
+
+    CREATE TABLE breaks (
+        id TEXT PRIMARY KEY,
+        unit_id TEXT NOT NULL,
+        started_at TIMESTAMP NOT NULL,
+        planned_end TIMESTAMP NOT NULL,
+        ended_at TIMESTAMP NULL,
+        payload TEXT NOT NULL
+    );
+    CREATE INDEX breaks_started ON breaks(started_at);
+
+    CREATE TABLE pauses (
+        id TEXT PRIMARY KEY,
+        started_at TIMESTAMP NOT NULL,
+        planned_end TIMESTAMP NOT NULL,
+        ended_at TIMESTAMP NULL,
+        reason TEXT NOT NULL
+    );
+    CREATE INDEX pauses_started ON pauses(started_at);
+
+    CREATE TABLE day_state_log (
+        id TEXT PRIMARY KEY,
+        at TIMESTAMP NOT NULL,
+        state TEXT NOT NULL,
+        reason TEXT NOT NULL
+    );
+    CREATE INDEX day_state_log_at ON day_state_log(at);
+    """
 
     /// v2 R1: feed rules, strikes, blocker responses, read-after list.
     /// `interventions` is rebuilt so card interventions (which have no distraction episode)

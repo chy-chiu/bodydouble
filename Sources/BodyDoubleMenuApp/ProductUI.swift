@@ -6,8 +6,6 @@ import SwiftUI
 enum ProductTab: String, CaseIterable, Identifiable {
     case today = "Today"
     case week = "Week"
-    case timeline = "Timeline"
-    case goals = "Goals"
     case chat = "Chat"
 
     var id: String { rawValue }
@@ -42,13 +40,11 @@ struct ProductWindowView: View {
             TabView(selection: $state.selectedProductTab) {
                 TodayDashboardView(state: state).tabItem { Label("Today", systemImage: "sun.max") }.tag(ProductTab.today)
                 WeekDashboardView(state: state).tabItem { Label("Week", systemImage: "calendar") }.tag(ProductTab.week)
-                TimelineView(state: state).tabItem { Label("Timeline", systemImage: "clock") }.tag(ProductTab.timeline)
-                GoalEditorView(state: state).tabItem { Label("Goals", systemImage: "target") }.tag(ProductTab.goals)
                 ChatView(state: state).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }.tag(ProductTab.chat)
             }
             .padding(8)
         }
-        .frame(minWidth: 860, minHeight: 620)
+        .frame(minWidth: 860, maxWidth: .infinity, minHeight: 620, maxHeight: .infinity)
         .onAppear { state.refreshProductData() }
         .alert("BodyDouble", isPresented: Binding(
             get: { state.productError != nil },
@@ -65,90 +61,16 @@ struct TodayDashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top, spacing: 12) {
-                    MetricCard(title: "Focus", value: minutes(state.todayMetrics?.onTaskMinutes), symbol: "scope", tint: .green)
-                    MetricCard(title: "Distracted", value: minutes(state.todayMetrics?.distractedMinutes), symbol: "exclamationmark.triangle", tint: .orange)
-                    MetricCard(title: "Paused", value: minutes(state.todayMetrics?.pausedMinutes), symbol: "pause.circle", tint: .blue)
-                    MetricCard(title: "Score", value: score(state.todayMetrics?.score.finalScore), symbol: "gauge.with.dots.needle.67percent", tint: .purple)
-                }
-
-                GroupBox("Today’s goal") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(state.currentGoal?.primaryGoal ?? "A primary goal is required during a work window.")
-                                .font(.title3.weight(.semibold))
-                            if let goal = state.currentGoal, !goal.secondaryGoals.isEmpty {
-                                Text(goal.secondaryGoals.joined(separator: " • ")).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if let goal = state.currentGoal {
-                            Text("\(Int(goal.completionPercentage))%")
-                                .font(.title2.monospacedDigit())
-                            Button(goal.isComplete ? "Reopen" : "Mark complete") { state.toggleGoalCompletion() }
-                        }
-                        Button("Edit") { state.selectedProductTab = .goals }
-                    }
-                    .padding(8)
-                }
-
-                HStack(alignment: .top, spacing: 16) {
-                    GroupBox("Activity") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ActivityBreakdownRow(label: "On task", minutes: state.todayMetrics?.onTaskMinutes ?? 0, color: .green)
-                            ActivityBreakdownRow(label: "Productive off task", minutes: state.todayMetrics?.productiveOffTaskMinutes ?? 0, color: .blue)
-                            ActivityBreakdownRow(label: "Distracted", minutes: state.todayMetrics?.distractedMinutes ?? 0, color: .orange)
-                            ActivityBreakdownRow(label: "Idle", minutes: state.todayMetrics?.idleMinutes ?? 0, color: .gray)
-                            ActivityBreakdownRow(label: "Paused", minutes: state.todayMetrics?.pausedMinutes ?? 0, color: .purple)
-                        }
-                        .padding(8)
-                    }
-                    GroupBox("Outcomes") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            LabeledContent("Distraction episodes", value: "\(state.todayMetrics?.episodeCount ?? 0)")
-                            LabeledContent("Interventions", value: "\(state.todayMetrics?.interventionCount ?? 0)")
-                            LabeledContent("Verified returns", value: "\(state.todayMetrics?.successfulReturns ?? 0)")
-                            LabeledContent("Monitoring gaps", value: "\(state.todayMonitoringGaps.count)")
-                            LabeledContent("Unmonitored in gaps", value: String(format: "%.1f min", state.todayUnmonitoredMinutes))
-                            if let duration = state.todayMetrics?.medianEpisodeDurationMinutes {
-                                LabeledContent("Median episode", value: String(format: "%.1f min", duration))
-                            }
-                            if let seconds = state.todayMetrics?.medianTimeToReturnSeconds {
-                                LabeledContent("Median return time", value: String(format: "%.1f min", seconds / 60))
-                            }
-                            if let seconds = state.todayMetrics?.medianSubsequentFocusDurationSeconds {
-                                LabeledContent("Focus after interventions", value: String(format: "%.1f min", seconds / 60))
-                            }
-                            if let base = state.todayMetrics?.score.baseScore {
-                                LabeledContent("Base score", value: String(format: "%.1f", base))
-                                LabeledContent("LLM adjustment", value: String(format: "%+.1f", state.todayMetrics?.score.adjustment ?? 0))
-                            }
-                        }
-                        .padding(8)
-                    }
-                }
-                if let categories = state.todayMetrics?.distractionMinutesByCategory, !categories.isEmpty {
-                    GroupBox("Distracted time by category") {
-                        VStack(alignment: .leading, spacing: 7) {
-                            ForEach(categories.keys.sorted(by: { $0.rawValue < $1.rawValue }), id: \.self) { category in
-                                LabeledContent(category.displayName, value: String(format: "%.1f min", categories[category] ?? 0))
-                            }
-                        }.padding(8)
-                    }
-                }
-                GroupBox("Daily reflection") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(state.dailySummary?.summary ?? "Generate a local reflection from today’s structured aggregates.")
-                            .foregroundStyle(state.dailySummary == nil ? .secondary : .primary)
-                        if let reason = state.dailySummary?.adjustmentReason { Text("Score adjustment: \(reason)").font(.caption).foregroundStyle(.secondary) }
-                        HStack {
-                            Text(state.dailySummary?.modelIdentifier ?? "No model run").font(.caption2).foregroundStyle(.tertiary)
-                            Spacer()
-                            Button(state.dailySummary == nil ? "Generate" : "Regenerate") { state.generateDailySummary() }
-                                .disabled(state.summaryGenerationInFlight)
-                        }
-                    }.padding(8)
-                }
+                V2TodaySection(day: state.day, feed: state.feed, timelapse: state.timelapse)
+                TimeBreakdownSection(
+                    events: state.snapshot.activityEvents.filter { $0.observedAt >= Calendar.current.startOfDay(for: Date()) },
+                    units: state.day.units,
+                    now: Date(),
+                    timelapse: state.timelapse
+                )
+                dailyReflection
+                ReadLaterSection(feed: state.feed)
+                TodayTimelapseSection(timelapse: state.timelapse)
                 HStack {
                     Button("Export JSON") { state.exportSnapshot(asCSV: false) }
                     Button("Export CSV") { state.exportSnapshot(asCSV: true) }
@@ -158,6 +80,21 @@ struct TodayDashboardView: View {
             }
             .padding()
         }
+    }
+
+    private var dailyReflection: some View {
+        GroupBox("Daily reflection") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(state.dailySummary?.summary ?? "A few sentences on how today went: sessions, strikes and where your time went. Press Write to make one.")
+                            .foregroundStyle(state.dailySummary == nil ? .secondary : .primary)
+                        HStack {
+                            Text(state.dailySummary?.modelIdentifier ?? "").font(.caption2).foregroundStyle(.tertiary)
+                            Spacer()
+                            Button(state.dailySummary == nil ? "Write" : "Rewrite") { state.generateDailySummary() }
+                                .disabled(state.summaryGenerationInFlight)
+                        }
+                    }.padding(8)
+                }
     }
 
     private func minutes(_ value: Double?) -> String { String(format: "%.0f min", value ?? 0) }
@@ -181,227 +118,25 @@ struct MetricCard: View {
     }
 }
 
-struct ActivityBreakdownRow: View {
-    var label: String
-    var minutes: Double
-    var color: Color
-
-    var body: some View {
-        HStack {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(label)
-            Spacer()
-            Text(String(format: "%.1f min", minutes)).monospacedDigit()
-        }
-    }
-}
-
 struct WeekDashboardView: View {
     @ObservedObject var state: MenuAppState
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Seven-day view").font(.title2.weight(.semibold))
-                if let week = state.weekMetrics {
-                    Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-                        GridRow {
-                            Text("Day").bold(); Text("Score").bold(); Text("Focus").bold(); Text("Distracted").bold(); Text("Episodes").bold(); Text("Goal").bold()
-                        }
-                        Divider()
-                        ForEach(week.days, id: \.localDate) { day in
-                            GridRow {
-                                Text(day.localDate)
-                                Text(day.metrics.score.finalScore.map { String(format: "%.0f", $0) } ?? "—")
-                                Text(String(format: "%.0f min", day.metrics.onTaskMinutes))
-                                Text(String(format: "%.0f min", day.metrics.distractedMinutes))
-                                Text("\(day.metrics.episodeCount)")
-                                Image(systemName: day.goalCompleted ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(day.goalCompleted ? .green : .secondary)
-                            }
-                        }
-                    }
-                    .padding()
-                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-
-                    HStack(alignment: .top, spacing: 16) {
-                        GroupBox("Distraction categories") {
-                            VStack(alignment: .leading) {
-                                if week.distractionMinutesByCategory.isEmpty { Text("No categorized distraction yet.").foregroundStyle(.secondary) }
-                                ForEach(week.distractionMinutesByCategory.keys.sorted(by: { $0.rawValue < $1.rawValue }), id: \.self) { category in
-                                    LabeledContent(category.displayName, value: String(format: "%.1f min", week.distractionMinutesByCategory[category] ?? 0))
-                                }
-                            }.padding(8)
-                        }
-                        GroupBox("Interventions") {
-                            VStack(alignment: .leading) {
-                                LabeledContent("Episodes", value: "\(week.totalEpisodeCount)")
-                                LabeledContent("Return within verification window", value: week.interventionSuccessRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
-                                Text("This reports what followed interventions; it does not claim they caused the return.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.padding(8)
-                        }
-                    }
-                    GroupBox("Weekly reflection") {
-                        HStack(alignment: .top) {
-                            Text(state.weeklySummary?.summary ?? "Generate a local, uncertainty-aware weekly reflection.")
-                                .foregroundStyle(state.weeklySummary == nil ? .secondary : .primary)
-                            Spacer()
-                            Button(state.weeklySummary == nil ? "Generate" : "Regenerate") { state.generateWeeklySummary() }
-                                .disabled(state.summaryGenerationInFlight)
-                        }.padding(8)
-                    }
-                    GroupBox("Most common distracting apps/domains") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if state.weeklyTopDistractions.isEmpty { Text("No distracting contexts recorded.").foregroundStyle(.secondary) }
-                            ForEach(Array(state.weeklyTopDistractions.enumerated()), id: \.offset) { _, item in
-                                LabeledContent(item.name, value: "\(item.count) samples")
-                            }
-                        }.padding(8)
-                    }
-                } else {
-                    ContentUnavailableView("No weekly history", systemImage: "calendar.badge.clock", description: Text("Activity will appear here as it is recorded."))
+                WeekScreenTimeSection(events: state.snapshot.activityEvents, now: Date())
+                V2WeekSection(day: state.day)
+                GroupBox("Weekly reflection") {
+                    HStack(alignment: .top) {
+                        Text(state.weeklySummary?.summary ?? "A few sentences on patterns across the week. Press Write to make one.")
+                            .foregroundStyle(state.weeklySummary == nil ? .secondary : .primary)
+                        Spacer()
+                        Button(state.weeklySummary == nil ? "Write" : "Rewrite") { state.generateWeeklySummary() }
+                            .disabled(state.summaryGenerationInFlight)
+                    }.padding(8)
                 }
             }.padding()
         }
-    }
-}
-
-struct TimelineView: View {
-    @ObservedObject var state: MenuAppState
-    @State private var correctingEvent: ActivityEvent?
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text("Structured activity timeline").font(.title2.weight(.semibold))
-                Spacer()
-                Text("Screenshots are never retained").font(.caption).foregroundStyle(.secondary)
-            }
-            List(state.snapshot.activityEvents.sorted(by: { $0.observedAt > $1.observedAt }), id: \.id) { event in
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: event.state.symbolName).foregroundStyle(event.state.tint).frame(width: 20)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(event.appName).bold()
-                            Text(event.state.displayName).foregroundStyle(event.state.tint)
-                            Text("• \(event.category.displayName)").foregroundStyle(.secondary)
-                            if event.wasCorrected { Text("Corrected").font(.caption2).padding(3).background(.blue.opacity(0.15), in: Capsule()) }
-                        }
-                        Text(event.reason).font(.caption).foregroundStyle(.secondary)
-                        Text(event.observedAt.formatted(date: .omitted, time: .standard)).font(.caption2).monospacedDigit()
-                    }
-                    Spacer()
-                    Button("Why / Correct") { correctingEvent = event }
-                }.padding(.vertical, 4)
-            }
-        }
-        .padding()
-        .sheet(item: $correctingEvent) { event in CorrectionView(state: state, event: event) }
-    }
-}
-
-struct CorrectionView: View {
-    @ObservedObject var state: MenuAppState
-    var event: ActivityEvent
-    @Environment(\.dismiss) private var dismiss
-    @State private var correctedState: ActivityState
-    @State private var correctedCategory: ActivityCategory
-    @State private var note = ""
-
-    init(state: MenuAppState, event: ActivityEvent) {
-        self.state = state
-        self.event = event
-        _correctedState = State(initialValue: event.state)
-        _correctedCategory = State(initialValue: event.category)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Why was this classified?").font(.title2.weight(.semibold))
-            LabeledContent("Detected activity", value: event.appName)
-            LabeledContent("Original state", value: "\(event.state.displayName) / \(event.category.displayName)")
-            LabeledContent("Source", value: event.classificationSource.rawValue)
-            LabeledContent("Confidence", value: String(format: "%.0f%%", event.confidence * 100))
-            LabeledContent("Goal active", value: state.snapshot.goals.first(where: { $0.id == event.goalID })?.primaryGoal ?? "None recorded")
-            LabeledContent("Evidence used", value: [event.appName, event.domain, event.windowTitle].compactMap { $0 }.joined(separator: " · "))
-            if let latest = relatedInterventions.last {
-                LabeledContent("Escalation reason", value: "Sustained episode reached stage \(latest.stage) (\(latest.surface.rawValue)).")
-            } else {
-                LabeledContent("Escalation reason", value: "No intervention was delivered for this event.")
-            }
-            Text(event.reason).foregroundStyle(.secondary)
-            Divider()
-            Picker("Correct state", selection: $correctedState) { ForEach(ActivityState.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-            Picker("Correct category", selection: $correctedCategory) { ForEach(ActivityCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-            TextField("Optional note", text: $note)
-            HStack {
-                Button("Cancel") { dismiss() }
-                Menu("Save + create rule") {
-                    Button("Allow this app/domain") {
-                        state.correct(event: event, state: correctedState, category: correctedCategory, note: note)
-                        state.addRule(for: event, allow: true)
-                        dismiss()
-                    }
-                    Button("Blacklist this app/domain") {
-                        state.correct(event: event, state: correctedState, category: correctedCategory, note: note)
-                        state.addRule(for: event, allow: false)
-                        dismiss()
-                    }
-                }
-                Spacer()
-                Button("Save correction") {
-                    state.correct(event: event, state: correctedState, category: correctedCategory, note: note)
-                    dismiss()
-                }.buttonStyle(.borderedProminent)
-            }
-        }.padding(24).frame(width: 520)
-    }
-
-    private var relatedInterventions: [StoredIntervention] {
-        guard let episodeID = event.episodeID else { return [] }
-        return state.snapshot.interventions
-            .filter { $0.episodeID == episodeID && $0.createdAt <= event.createdAt }
-            .sorted { $0.createdAt < $1.createdAt }
-    }
-}
-
-struct GoalEditorView: View {
-    @ObservedObject var state: MenuAppState
-    @State private var primary = ""
-    @State private var secondary = ""
-    @State private var supporting = ""
-    @State private var completion = 0.0
-
-    var body: some View {
-        Form {
-            Section("Today’s primary goal") {
-                TextField("A concrete result to finish today", text: $primary)
-                Slider(value: $completion, in: 0...100, step: 5) { Text("Completion") }
-                Text("\(Int(completion))% complete").foregroundStyle(.secondary)
-            }
-            Section("Secondary goals") {
-                TextField("One goal per line", text: $secondary, axis: .vertical).lineLimit(4...8)
-            }
-            Section("Acceptable supporting activities") {
-                TextField("One activity per line", text: $supporting, axis: .vertical).lineLimit(4...8)
-            }
-            HStack {
-                Spacer()
-                Button("Save goal") { state.saveGoal(primary: primary, secondaryText: secondary, supportingText: supporting, completion: completion) }
-                    .buttonStyle(.borderedProminent).disabled(primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { load() }
-        .onChange(of: state.currentGoal?.id) { _, _ in load() }
-    }
-
-    private func load() {
-        primary = state.currentGoal?.primaryGoal ?? ""
-        secondary = state.currentGoal?.secondaryGoals.joined(separator: "\n") ?? ""
-        supporting = state.currentGoal?.acceptableSupportingActivities.joined(separator: "\n") ?? ""
-        completion = state.currentGoal?.completionPercentage ?? 0
     }
 }
 
@@ -481,12 +216,105 @@ struct SettingsWindowView: View {
     @State private var showingDeleteConfirmation = false
     @State private var weekdays: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
 
+    @State private var advancedPage = AdvancedPage.rules
+
+    enum AdvancedPage: String, CaseIterable {
+        case rules = "Rules"
+        case monitoring = "Monitoring"
+        case schedule = "Schedule"
+        case models = "Local model"
+        case integrations = "Integrations"
+    }
+
     var body: some View {
         TabView {
-            Form {
+            DaySettingsView(day: state.day)
+                .tabItem { Label("Day", systemImage: "sun.horizon") }
+            BlocklistSettingsView(state: state, feed: state.feed)
+                .tabItem { Label("Blocking", systemImage: "hand.raised.slash") }
+            AISettingsView(state: state, feed: state.feed)
+                .tabItem { Label("AI", systemImage: "sparkles") }
+            TimelapseSettingsView(timelapse: state.timelapse)
+                .tabItem { Label("Timelapse", systemImage: "film") }
+            generalTab
+                .tabItem { Label("General", systemImage: "gearshape") }
+            advancedTab
+                .tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
+        }
+        .frame(minWidth: 760, minHeight: 560)
+    }
+
+    private var generalTab: some View {
+        Form {
+            Section("App") {
+                Toggle("Launch at login", isOn: Binding(get: { state.launchAtLoginEnabled }, set: { state.setLaunchAtLogin($0) }))
+            }
+                Section("Permissions") {
+                    LabeledContent("Status", value: state.permissionStatus)
+                    HStack {
+                        Button("Request Accessibility") { state.requestAccessibility() }
+                        Button("Request Screen Recording") { state.requestScreenRecording() }
+                        Button("Request Notifications") { state.requestNotifications() }
+                        Button("Open Privacy Settings") { MacOSPermissionStatus.openPrivacySettings() }
+                    }
+                }
+                Section("Privacy and data") {
+                    Text("Screenshots are processed in memory and are never retained. No telemetry is sent. Chat and structured history stay in the local SQLite database.")
+                    HStack { Button("Export JSON") { state.exportSnapshot(asCSV: false) }; Button("Export CSV") { state.exportSnapshot(asCSV: true) } }
+                    Button("Delete all local BodyDouble data…", role: .destructive) {
+                        showingDeleteConfirmation = true
+                    }
+                }
+        }
+        .formStyle(.grouped)
+            .alert("Permanently delete all local data?", isPresented: $showingDeleteConfirmation) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete everything", role: .destructive) { state.deleteAllLocalData() }
+            } message: {
+                Text("This removes goals, schedules, rules, activity history, interventions, summaries, chat, model records, and settings. It cannot be undone.")
+            }
+    }
+
+    /// v1 controls. The day plan drives monitoring now; these stay for rules and diagnostics.
+    private var advancedTab: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: $advancedPage) {
+                ForEach(AdvancedPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding([.horizontal, .top])
+            Text("Older controls from v1. Your day plan now decides when monitoring and blocking run.")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            switch advancedPage {
+            case .rules:
+                VStack(alignment: .leading, spacing: 12) {
+                GroupBox("Add rule") {
+                    Form {
+                        Picker("Type", selection: $ruleType) { ForEach(RuleType.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                        TextField("Bundle ID, app name, domain, or keyword", text: $rulePattern)
+                        Picker("Category", selection: $ruleCategory) { ForEach(ActivityCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
+                        Toggle("Allow automatic close at final stage", isOn: $ruleAutoClose)
+                        Button("Add rule") {
+                            state.addRule(type: ruleType, pattern: rulePattern, category: ruleCategory, autoClose: ruleAutoClose)
+                            rulePattern = ""
+                        }.disabled(rulePattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.formStyle(.columns)
+                }
+                List(state.rules, id: \.id) { rule in
+                    HStack {
+                        VStack(alignment: .leading) { Text(rule.pattern).bold(); Text(rule.type.displayName).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        Text(rule.category.displayName)
+                        if rule.autoClose { Label("Auto-close", systemImage: "lock.shield") }
+                        Button(role: .destructive) { state.deleteRule(rule) } label: { Image(systemName: "trash") }
+                    }
+                }
+                }.padding()
+            case .monitoring:
+                Form {
                 Section("Monitoring") {
                     Toggle("Pause monitoring", isOn: Binding(get: { state.monitoringPaused }, set: { _ in state.toggleMonitoringPause() }))
-                    Toggle("Launch at login", isOn: Binding(get: { state.launchAtLoginEnabled }, set: { state.setLaunchAtLogin($0) }))
                     HStack {
                         Text("Repeat missing-goal prompt")
                         Slider(value: $state.goalPromptRepeatMinutes, in: 1...30, step: 1)
@@ -500,18 +328,9 @@ struct SettingsWindowView: View {
                     LabeledContent("Current status", value: state.monitoringStatus)
                     LabeledContent("Work window", value: state.currentWorkWindow)
                 }
-                Section("Permissions") {
-                    LabeledContent("Status", value: state.permissionStatus)
-                    HStack {
-                        Button("Request Accessibility") { state.requestAccessibility() }
-                        Button("Request Screen Recording") { state.requestScreenRecording() }
-                        Button("Request Notifications") { state.requestNotifications() }
-                        Button("Open Privacy Settings") { MacOSPermissionStatus.openPrivacySettings() }
-                    }
-                }
-            }.formStyle(.grouped).tabItem { Label("Monitoring", systemImage: "waveform.path.ecg") }
-
-            Form {
+                }.formStyle(.grouped)
+            case .schedule:
+                Form {
                 Section("Add recurring window") {
                     HStack {
                         ForEach(Weekday.allCases, id: \.self) { day in
@@ -535,36 +354,9 @@ struct SettingsWindowView: View {
                         }
                     }
                 }
-            }.formStyle(.grouped).tabItem { Label("Schedule", systemImage: "calendar") }
-
-            VStack(alignment: .leading, spacing: 12) {
-                GroupBox("Add rule") {
-                    Form {
-                        Picker("Type", selection: $ruleType) { ForEach(RuleType.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-                        TextField("Bundle ID, app name, domain, or keyword", text: $rulePattern)
-                        Picker("Category", selection: $ruleCategory) { ForEach(ActivityCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-                        Toggle("Allow automatic close at final stage", isOn: $ruleAutoClose)
-                        Button("Add rule") {
-                            state.addRule(type: ruleType, pattern: rulePattern, category: ruleCategory, autoClose: ruleAutoClose)
-                            rulePattern = ""
-                        }.disabled(rulePattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }.formStyle(.columns)
-                }
-                List(state.rules, id: \.id) { rule in
-                    HStack {
-                        VStack(alignment: .leading) { Text(rule.pattern).bold(); Text(rule.type.displayName).font(.caption).foregroundStyle(.secondary) }
-                        Spacer()
-                        Text(rule.category.displayName)
-                        if rule.autoClose { Label("Auto-close", systemImage: "lock.shield") }
-                        Button(role: .destructive) { state.deleteRule(rule) } label: { Image(systemName: "trash") }
-                    }
-                }
-            }.padding().tabItem { Label("Rules", systemImage: "list.bullet.rectangle") }
-
-            BlocklistSettingsView(state: state, feed: state.feed)
-                .tabItem { Label("Blocklist", systemImage: "hand.raised.slash") }
-
-            Form {
+                }.formStyle(.grouped)
+            case .models:
+                Form {
                 Section("Coaching prompt") {
                     TextField("Local assistant style", text: $state.coachingPrompt, axis: .vertical).lineLimit(5...12)
                     TextField("Example messages — one per line", text: $state.coachingExamples, axis: .vertical).lineLimit(3...8)
@@ -579,24 +371,9 @@ struct SettingsWindowView: View {
                         Button("Check local model") { state.checkInferenceHealth() }
                     }
                 }
-                Section("Privacy and data") {
-                    Text("Screenshots are processed in memory and are never retained. No telemetry is sent. Chat and structured history stay in the local SQLite database.")
-                    HStack { Button("Export JSON") { state.exportSnapshot(asCSV: false) }; Button("Export CSV") { state.exportSnapshot(asCSV: true) } }
-                    Button("Delete all local BodyDouble data…", role: .destructive) {
-                        showingDeleteConfirmation = true
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .alert("Permanently delete all local data?", isPresented: $showingDeleteConfirmation) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete everything", role: .destructive) { state.deleteAllLocalData() }
-            } message: {
-                Text("This removes goals, schedules, rules, activity history, interventions, summaries, chat, model records, and settings. It cannot be undone.")
-            }
-            .tabItem { Label("Coaching & Privacy", systemImage: "hand.raised") }
-
-            Form {
+                }.formStyle(.grouped)
+            case .integrations:
+                Form {
                 Section("Vivaldi Extension") {
                     LabeledContent("Status", value: state.browserStatus)
                     LabeledContent("Unix socket", value: state.bridgeSocketPath)
@@ -616,6 +393,8 @@ struct SettingsWindowView: View {
                         Slider(value: $state.idleThresholdSeconds, in: 60...1800, step: 30)
                         Text("\(Int(state.idleThresholdSeconds / 60)) min").monospacedDigit().frame(width: 55)
                     }
+                    Text("Away after this long with no input and nobody seen on camera. After a minute without input the camera is checked for a face every 15 s, on this Mac only.")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Montage longest side")
                         Slider(value: $state.montageMaximumSide, in: 512...4096, step: 256)
@@ -628,49 +407,11 @@ struct SettingsWindowView: View {
                     }
                     HStack {
                         Button("Save developer settings") { state.saveDeveloperSettings() }
-                        Button("Open Debug Console") { state.showDebugConsole() }
                     }
                 }
-            }.formStyle(.grouped).tabItem { Label("Integrations", systemImage: "wrench.and.screwdriver") }
-        }
-        .frame(minWidth: 760, minHeight: 560)
-    }
-}
-
-struct GoalPromptView: View {
-    @ObservedObject var state: MenuAppState
-    @State private var goal = ""
-    @State private var secondary = ""
-    @State private var supporting = ""
-    @FocusState private var primaryFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: "target").font(.largeTitle).foregroundStyle(.tint)
-            Text("What will you finish in this work period?").font(.title2.weight(.semibold))
-            Text("A concrete primary goal helps BodyDouble distinguish useful work from productive-looking detours.").foregroundStyle(.secondary)
-            TextField("Primary goal", text: $goal)
-                .textFieldStyle(.roundedBorder)
-                .focused($primaryFocused)
-            TextField("Secondary goals — one per line", text: $secondary, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
-            TextField("Acceptable supporting activities — one per line", text: $supporting, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Button("Edit full goal") { state.dismissGoalPrompt(); state.showProductWindow(tab: .goals) }
-                Spacer()
-                Button("Start monitoring") {
-                    state.startMonitoringWithGoal(primary: goal, secondaryText: secondary, supportingText: supporting)
-                    state.dismissGoalPrompt()
-                }
-                    .buttonStyle(.borderedProminent).disabled(goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.formStyle(.grouped)
             }
         }
-        .padding(28)
-        .frame(width: 540)
-        .onAppear { primaryFocused = true }
     }
 }
 
@@ -726,6 +467,7 @@ extension MenuAppState {
     func showProductWindow(tab: ProductTab) {
         selectedProductTab = tab
         refreshProductData()
+        day.refreshMetrics()
         if let productWindow {
             productWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -747,27 +489,17 @@ extension MenuAppState {
         settingsWindow = makeWindow(title: "BodyDouble Settings", size: NSSize(width: 860, height: 640), root: SettingsWindowView(state: self))
     }
 
-    func promptForGoalIfNeeded() {
-        guard currentGoal == nil, !monitoringPaused else { return }
-        if !schedule.windows.isEmpty, schedule.activeWindow(at: Date()) == nil, !manualMonitoringEnabled { return }
-        if goalPromptWindow?.isVisible == true { return }
-        if let lastGoalPromptAt,
-           Date().timeIntervalSince(lastGoalPromptAt) < goalPromptRepeatMinutes * 60 { return }
-        if let goalPromptWindow {
-            goalPromptWindow.makeKeyAndOrderFront(nil)
-            lastGoalPromptAt = Date()
-            return
-        }
-        goalPromptWindow = makeWindow(title: "Set today’s goal", size: NSSize(width: 540, height: 470), root: GoalPromptView(state: self))
-        lastGoalPromptAt = Date()
-    }
+    /// v2: morning planning (DayController) replaces the v1 daily-goal prompt.
+    func promptForGoalIfNeeded() {}
 
     func dismissGoalPrompt() { goalPromptWindow?.close(); goalPromptWindow = nil }
 
     func refreshProductData() {
         guard let store else { return }
         do {
-            let loaded = try store.snapshot()
+            // Last 8 days only: the full history is ~10k rows and this runs after every sample.
+            let since = Calendar.current.date(byAdding: .day, value: -8, to: Calendar.current.startOfDay(for: Date()))
+            let loaded = try store.snapshot(since: since)
             snapshot = loaded
             if activeEpisode == nil,
                let unresolved = loaded.episodes.last(where: { $0.endedAt == nil }) {
@@ -829,9 +561,8 @@ extension MenuAppState {
         coachingExamples = (try? store.fetchSetting(key: "coaching_examples", as: String.self)) ?? coachingExamples
         monitoringPaused = (try? store.fetchSetting(key: "monitoring_paused", as: Bool.self)) ?? false
         manualMonitoringEnabled = (try? store.fetchSetting(key: "manual_monitoring_enabled", as: Bool.self)) ?? false
-        assistantAlwaysOnTop = (try? store.fetchSetting(key: "assistant_always_on_top", as: Bool.self)) ?? false
         goalPromptRepeatMinutes = (try? store.fetchSetting(key: "goal_prompt_repeat_minutes", as: Double.self)) ?? 5
-        idleThresholdSeconds = (try? store.fetchSetting(key: "idle_threshold_seconds", as: Double.self)) ?? 300
+        idleThresholdSeconds = (try? store.fetchSetting(key: "idle_threshold_seconds", as: Double.self)) ?? 600
         montageMaximumSide = (try? store.fetchSetting(key: "montage_maximum_side", as: Double.self)) ?? 2048
         episodeTimeoutSeconds = (try? store.fetchSetting(key: "episode_timeout_seconds", as: Double.self)) ?? (4 * 60 * 60)
         inferenceHTTPBaseURL = (try? store.fetchSetting(key: "inference_http_base_url", as: String.self)) ?? inferenceHTTPBaseURL
@@ -890,15 +621,18 @@ extension MenuAppState {
         }
     }
 
+    /// R2: Pause needs a typed reason and lasts at most 30 minutes (spec §4.4).
     func toggleMonitoringPause() {
-        monitoringPaused.toggle()
-        updateCurrentWorkWindowStatus()
-        let scheduled = schedule.windows.isEmpty || schedule.activeWindow(at: Date()) != nil
-        monitoringStatus = monitoringPaused ? "Paused" : (manualMonitoringEnabled && !scheduled ? "Active (manual)" : scheduled ? "Active" : "Outside work window")
-        try? store?.saveSetting(key: "monitoring_paused", value: monitoringPaused)
-        if monitoringPaused { finishEpisode(outcome: .tookBreak) }
-        else { promptForGoalIfNeeded() }
-        feed.pushEnforcementState()
+        if day.activePause != nil {
+            day.endPause()
+        } else {
+            day.show(.pause)
+        }
+    }
+
+    /// The goal classification, cards and roasts use: the active unit's, else the v1 daily goal.
+    var activeGoalContext: GoalContext? {
+        day.activeUnit?.goalContext ?? currentGoal
     }
 
     func correct(event: ActivityEvent, state: ActivityState, category: ActivityCategory, note: String) {
@@ -1047,7 +781,15 @@ extension MenuAppState {
             var reason = "No model adjustment was applied."
             var summary = deterministicDailySummary(metrics)
             var modelID = "deterministic-local-fallback"
-            do {
+            day.refreshMetrics()
+            let v2 = day.todayV2.flatMap { try? StructuredExporter.json($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            let v1 = (try? StructuredExporter.json(metrics)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            if let claudeResult = await claudeDailySummary(aggregateJSON: #"{"v2":\#(v2),"v1":\#(v1),"return_trend":"\#(day.returnTrend.sentence ?? "")"}"#) {
+                summary = claudeResult.summary
+                adjustment = claudeResult.adjustment
+                reason = claudeResult.reason
+                modelID = textProviderSettings.resolvedModel((try? store?.fetchSetting(key: "model_chat", as: String.self)) ?? ClaudeClient.defaultModel)
+            } else { do {
                 let aggregate = String(decoding: try StructuredExporter.json(metrics), as: UTF8.self)
                 let prompt = """
                 Use only this precomputed local aggregate. Return JSON with keys summary (string), adjustment (number -5...5), and reason (string). Describe observations and patterns with uncertainty-aware language. Do not diagnose or make causal claims. Aggregate: \(aggregate)
@@ -1061,7 +803,7 @@ extension MenuAppState {
                 }
             } catch {
                 // Reporting remains available when the local model service is offline.
-            }
+            } }
             let score = ProductivityScorer.score(
                 onTaskMinutes: metrics.onTaskMinutes,
                 productiveOffTaskMinutes: metrics.productiveOffTaskMinutes,
@@ -1092,7 +834,12 @@ extension MenuAppState {
         Task {
             var summary = deterministicWeeklySummary(week)
             var modelID = "deterministic-local-fallback"
-            do {
+            let weekJSON = (try? StructuredExporter.json(week)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            let rows = day.weekRows.map { "\($0.localDate): \($0.unitsDone)/\($0.unitsPlanned) sessions, \($0.strikes) strikes, median return \($0.medianTimeToReturnSeconds.map { String(format: "%.0f s", $0) } ?? "n/a")" }
+            if let text = await claudeWeeklySummary(aggregateJSON: "v2 days: \(rows.joined(separator: "; "))\nv1: \(weekJSON)") {
+                summary = text
+                modelID = textProviderSettings.resolvedModel((try? store?.fetchSetting(key: "model_chat", as: String.self)) ?? ClaudeClient.defaultModel)
+            } else { do {
                 let aggregate = String(decoding: try StructuredExporter.json(week), as: UTF8.self)
                 let prompt = """
                 Use only this precomputed local weekly aggregate. Write a concise reflection with observations and possible patterns, explicitly avoiding diagnoses and causal claims. Return plain text only. Aggregate: \(aggregate)
@@ -1101,7 +848,7 @@ extension MenuAppState {
                 modelID = inferenceModel
             } catch {
                 // Deterministic structured fallback is intentionally usable offline.
-            }
+            } }
             do {
                 try store?.save(weeklySummary: WeeklySummary(
                     weekStartDate: week.weekStartDate,
@@ -1117,6 +864,10 @@ extension MenuAppState {
     func sendChat(_ rawText: String) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let store else { return }
+        if claudeChatAvailable {
+            sendClaudeChat(text)
+            return
+        }
         do {
             let session = try ensureChatSession()
             let user = ChatMessage(
@@ -1221,6 +972,8 @@ extension MenuAppState {
                 try store?.saveSetting(key: "coaching_prompt", value: coachingPrompt)
             case .dataDeletion:
                 throw NSError(domain: "BodyDouble", code: 1, userInfo: [NSLocalizedDescriptionKey: "Data deletion must be performed from Privacy and Data settings."])
+            case .unitChange, .replan, .blocklistRule:
+                try applyV2Proposal(pendingProposal)
             }
             self.pendingProposal = nil
             refreshProductData()
@@ -1234,7 +987,9 @@ extension MenuAppState {
         panel.nameFieldStringValue = asCSV ? "bodydouble-activity.csv" : "bodydouble-export.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let data = asCSV ? Data(StructuredExporter.csv(events: snapshot.activityEvents).utf8) : try StructuredExporter.json(snapshot)
+            // Exports read the full history, not the 8-day live snapshot.
+            let full = try store?.snapshot() ?? snapshot
+            let data = asCSV ? Data(StructuredExporter.csv(events: full.activityEvents).utf8) : try StructuredExporter.json(full)
             try data.write(to: url, options: .atomic)
         } catch { productError = "Export failed: \(error)" }
     }
@@ -1304,8 +1059,8 @@ extension MenuAppState {
         }
         let recentMessages = snapshot.interventions.suffix(5).map(\.message)
         let context: [String: String] = [
-            "primary_goal": currentGoal?.primaryGoal ?? "today's goal",
-            "secondary_goals_json": jsonString(currentGoal?.secondaryGoals ?? []),
+            "primary_goal": activeGoalContext?.primaryGoal ?? "today's goal",
+            "secondary_goals_json": jsonString(activeGoalContext?.secondaryGoals ?? []),
             "detected_activity": result.event.domain ?? result.event.appName,
             "category": result.event.category.rawValue,
             "episode_duration_seconds": String(Int(activeEpisode.map { Date().timeIntervalSince($0.confirmedAt) } ?? 0)),
@@ -1400,7 +1155,7 @@ extension MenuAppState {
         productiveOffTaskPromptedForCurrentRun = true
         let message = InterventionMessage(
             title: "Still the right goal?",
-            message: "This looks productive, but it is outside your current goal. Is “\(currentGoal?.primaryGoal ?? "today’s goal")” still the priority?",
+            message: "This looks productive, but it is outside your current goal. Is “\(activeGoalContext?.primaryGoal ?? "today’s goal")” still the priority?",
             suggestedNextAction: "Return to it, or update your goal if the priority changed."
         )
         let notification = StoredIntervention(
@@ -1602,7 +1357,7 @@ extension MenuAppState {
         } catch { productError = "Could not load chat history: \(error)" }
     }
 
-    private func ensureChatSession() throws -> ChatSession {
+    func ensureChatSession() throws -> ChatSession {
         if let chatSession { return chatSession }
         let session = ChatSession(title: "BodyDouble chat")
         try store?.save(chatSession: session)
@@ -1686,8 +1441,10 @@ extension MenuAppState {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private func makeWindow<Content: View>(title: String, size: NSSize, root: Content) -> NSWindow {
+    func makeWindow<Content: View>(title: String, size: NSSize, root: Content) -> NSWindow {
         let hosting = NSHostingController(rootView: root)
+        // Only the minimum size comes from SwiftUI, so the window can be dragged larger.
+        hosting.sizingOptions = [.minSize]
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -1697,6 +1454,8 @@ extension MenuAppState {
         window.title = title
         window.contentViewController = hosting
         window.isReleasedWhenClosed = false
+        window.setContentSize(size)
+        window.setFrameAutosaveName("BodyDouble.\(title)")
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

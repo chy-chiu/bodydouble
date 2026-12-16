@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
   "name": "BodyDouble Vivaldi Bridge",
-  "version": "0.2.0",
-  "description": "BodyDouble: closes feed sites during work units and reports the active tab to the local app.",
+  "version": "0.3.0",
+  "description": "BodyDouble: blocks chosen sites during sessions, limits them the rest of the time, and reports the active tab to the local app.",
   "permissions": [
     "tabs",
     "nativeMessaging",
     "webNavigation",
-    "storage"
+    "storage",
+    "alarms",
+    "idle"
   ],
   "host_permissions": [
     "<all_urls>"

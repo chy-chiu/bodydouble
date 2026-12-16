@@ -3,6 +3,12 @@ import {
   READ_AFTER_KEY,
   RecentBlocks,
   STATE_KEY,
+  TabHistory,
+  pickPreviousTab,
+  BUDGET_KEY,
+  SiteBudget,
+  matchSiteRule,
+  enforcementMode,
   addReadAfter,
   matchFeedRule,
   navigationBlockedMessage,
@@ -18,6 +24,65 @@ let port = null;
 let lastActiveTab = null;
 let enforcementState = null;
 const recentBlocks = new RecentBlocks();
+
+// Tab activation history survives service-worker restarts via storage.session when available.
+const HISTORY_KEY = "tab_history";
+const historyStore = chrome.storage.session || null;
+let tabHistory = new TabHistory();
+const historyReady = (historyStore ? historyStore.get(HISTORY_KEY) : Promise.resolve({}))
+  .then((stored) => {
+    tabHistory = TabHistory.from(stored?.[HISTORY_KEY]);
+  })
+  .then(seedHistoryFromActiveTabs)
+  .catch(() => {});
+
+// Tabs that were already in front before the extension (re)loaded never fired onActivated.
+async function seedHistoryFromActiveTabs() {
+  const active = await chrome.tabs.query({ active: true });
+  for (const tab of active) {
+    if (tabHistory.candidates(tab.windowId, -1)[0] !== tab.id) tabHistory.activated(tab.windowId, tab.id);
+  }
+  saveHistory();
+}
+
+function saveHistory() {
+  if (historyStore) historyStore.set({ [HISTORY_KEY]: tabHistory.toJSON() }).catch(() => {});
+}
+
+/** If the tab is in front, switch to the tab the user was on before, then close it. */
+async function removeReturningToPrevious(tab) {
+  await historyReady;
+  let current = tab;
+  try {
+    current = await chrome.tabs.get(tab.id);
+  } catch {
+    // Already gone.
+  }
+  let target = null;
+  if (current?.active) {
+    const windowTabs = await chrome.tabs.query({ windowId: current.windowId });
+    target = pickPreviousTab(tabHistory.candidates(current.windowId, current.id), windowTabs, current);
+    if (target !== null) {
+      try {
+        await chrome.tabs.update(target, { active: true });
+      } catch {
+        target = null;
+      }
+    }
+  }
+  tabHistory.removed(tab.id);
+  saveHistory();
+  await chrome.tabs.remove(tab.id);
+  // Some browsers pick their own neighbour on close anyway; switch again if so.
+  if (target !== null) {
+    try {
+      const [now] = await chrome.tabs.query({ active: true, windowId: current.windowId });
+      if (now && now.id !== target) await chrome.tabs.update(target, { active: true });
+    } catch {
+      // The window may have closed with its last tab.
+    }
+  }
+}
 
 // The service worker can restart at any time: reload the cached state before acting on it,
 // so enforcement keeps working while the app or native host is down (spec §7.2).
@@ -58,20 +123,100 @@ function send(message) {
   }
 }
 
-// ---- Feed enforcement ----
+// ---- Site budgets (outside sessions) ----
+
+let budgetQueue = Promise.resolve();
+
+/** Runs `fn(budget)` on the stored budget and saves it; calls are serialised. */
+function withBudget(fn) {
+  budgetQueue = budgetQueue.then(async () => {
+    const stored = await chrome.storage.local.get(BUDGET_KEY);
+    const budget = SiteBudget.from(stored[BUDGET_KEY]);
+    const result = await fn(budget);
+    await chrome.storage.local.set({ [BUDGET_KEY]: budget.toJSON() });
+    return result;
+  }).catch(() => null);
+  return budgetQueue;
+}
+
+// What the user is looking at now, for counting minutes: { tabId, rule, since }.
+let watching = null;
+
+/** Adds time on the watched site, then closes it if today's minutes ran out. */
+async function budgetTick() {
+  await stateReady;
+  const now = Date.now();
+  let focused = null;
+  try {
+    const idle = chrome.idle ? await chrome.idle.queryState(60) : "active";
+    const win = await chrome.windows.getLastFocused({ populate: false });
+    if (idle === "active" && win?.focused) {
+      const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+      if (tab) focused = tab;
+    }
+  } catch {
+    focused = null;
+  }
+  const previous = watching;
+  const rule = focused && enforcementMode(enforcementState, now) === "budget"
+    ? matchSiteRule(enforcementState, focused.url || "", now)
+    : null;
+  watching = rule ? { tabId: focused.id, rule, since: now } : null;
+  if (previous) {
+    const reason = await withBudget((budget) => {
+      budget.spend(previous.rule, now - previous.since, now);
+      return previous.tabId === watching?.tabId ? budget.exhausted(previous.rule, now) : null;
+    });
+    if (reason && focused) await closeForBudget(focused, focused.url, previous.rule, reason);
+  }
+}
+
+async function closeForBudget(tab, url, rule, reason) {
+  if (recentBlocks.seen(tab.id, url)) return;
+  try {
+    await removeReturningToPrevious(tab);
+  } catch {
+    // Already gone.
+  }
+  if (watching?.tabId === tab.id) watching = null;
+  send(navigationBlockedMessage({ tab, url, rule, savedToReadAfter: false, trigger: "budget", detail: reason }));
+}
+
+/** Outside sessions: count the open, or close the tab if this site's budget is used up. */
+async function checkBudget(tab, url) {
+  const now = Date.now();
+  if (enforcementMode(enforcementState, now) !== "budget") return;
+  const rule = matchSiteRule(enforcementState, url, now);
+  if (!rule) return;
+  const reason = await withBudget((budget) => {
+    const why = budget.exhausted(rule, now, true);
+    if (!why) budget.arrive(rule, now);
+    return why;
+  });
+  if (reason) {
+    await closeForBudget(tab, url, rule, reason);
+  } else {
+    budgetTick();
+  }
+}
+
+// ---- Blocked sites ----
 
 async function enforce(tab, url, trigger) {
   await stateReady;
   if (!tab || tab.id === undefined || !url) return;
   const rule = matchFeedRule(enforcementState, url);
-  if (!rule) return;
+  if (!rule) {
+    if (trigger === "navigation" && tab.active !== false) await checkBudget(tab, url);
+    return;
+  }
   if (recentBlocks.seen(tab.id, url)) return;
 
   const save = shouldSaveReadAfter(url, enforcementState);
   if (save) await saveReadAfter(url, tab);
 
   try {
-    await chrome.tabs.remove(tab.id);
+    await removeReturningToPrevious(tab);
   } catch {
     // The tab may already be gone; still report the attempt.
   }
@@ -203,7 +348,7 @@ async function closeTab(command) {
       return;
     }
 
-    await chrome.tabs.remove(command.tab_id);
+    await removeReturningToPrevious(tab);
     response.success = true;
     send(response);
   } catch (error) {
@@ -247,8 +392,22 @@ function handleNativeMessage(message) {
   }
 }
 
-chrome.tabs.onActivated.addListener(({ tabId }) => {
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  chrome.tabs.get(tabId).then((tab) => {
+    if (tab?.url) stateReady.then(() => checkBudget(tab, tab.url));
+  }).catch(() => {});
+  historyReady.then(() => {
+    tabHistory.activated(windowId, tabId);
+    saveHistory();
+  });
   publishActiveTab(tabId);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  historyReady.then(() => {
+    tabHistory.removed(tabId);
+    saveHistory();
+  });
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -263,7 +422,19 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.windows.onFocusChanged.addListener(() => {
   publishCurrentActiveTab();
+  budgetTick();
 });
+
+// Minutes are counted on a 30-second alarm (the shortest MV3 allows) plus every tab change.
+if (chrome.alarms) {
+  chrome.alarms.create("budget-tick", { periodInMinutes: 0.5 });
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === "budget-tick") budgetTick();
+  });
+}
+if (chrome.idle) {
+  chrome.idle.onStateChanged.addListener(() => budgetTick());
+}
 
 connect();
 publishCurrentActiveTab();

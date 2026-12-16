@@ -6,6 +6,7 @@ public enum NativeBridgeEvent: Sendable {
     case navigationBlocked(NavigationBlockedMessage)
     case activateTabResult(ActivateTabResultMessage)
     case closeTabResult(CloseTabResultMessage)
+    case agentEvent(AgentEventMessage)
 }
 
 /// App side of the Vivaldi bridge. The native host relays extension messages here and polls
@@ -183,6 +184,12 @@ public final class NativeBridgeService: @unchecked Sendable {
                 let message = try decoder.decode(NativeHostStatusMessage.self, from: payload)
                 guard message.protocolVersion == 1 else { return nil }
                 return nextOutbound()
+
+            case .agentEvent:
+                let message = try AgentEventMessage.decoder.decode(AgentEventMessage.self, from: payload)
+                guard message.protocolVersion == 1 else { return nil }
+                emit(.agentEvent(message))
+                return Data(#"{"ok":true}"#.utf8)
 
             case .closeTab, .enforcementState, .activateTab:
                 return nil

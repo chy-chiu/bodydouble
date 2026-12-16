@@ -60,25 +60,6 @@ def mlx_vlm_available() -> bool:
     return package_available("mlx") and package_available("mlx_vlm") and package_available("PIL")
 
 
-def transformers_vlm_available() -> bool:
-    return (
-        package_available("torch")
-        and package_available("torchvision")
-        and package_available("transformers")
-        and package_available("PIL")
-    )
-
-
-def preferred_torch_device() -> str:
-    import torch  # type: ignore
-
-    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        return "mps"
-    if hasattr(torch, "cuda") and torch.cuda.is_available():
-        return "cuda"
-    return "cpu"
-
-
 def is_local_base_url(base_url: str) -> bool:
     parsed = urllib.parse.urlparse(base_url)
     return parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -137,132 +118,6 @@ async def asyncio_to_thread(func: Any, *args: Any) -> Any:
     return await asyncio.to_thread(func, *args)
 
 
-class TransformersVisionClassifier(VisionClassifier):
-    def __init__(self, model_path: str, device: str = "auto") -> None:
-        if not Path(model_path).exists():
-            raise FileNotFoundError(model_path)
-        self.model_path = model_path
-        self.device = device
-        self._model = None
-        self._processor = None
-
-    def _load(self) -> None:
-        if self._model is not None and self._processor is not None:
-            return
-        import torch  # type: ignore
-        import transformers  # type: ignore
-
-        model_factory = getattr(transformers, "AutoModelForImageTextToText", None)
-        if model_factory is None:
-            model_factory = getattr(transformers, "AutoModelForVision2Seq")
-        self._processor = transformers.AutoProcessor.from_pretrained(
-            self.model_path,
-            local_files_only=True,
-            trust_remote_code=True,
-        )
-        self._model = model_factory.from_pretrained(
-            self.model_path,
-            local_files_only=True,
-            trust_remote_code=True,
-        )
-        target_device = self.device
-        if target_device == "auto":
-            target_device = preferred_torch_device()
-        if hasattr(self._model, "to"):
-            self._model.to(target_device)
-        if hasattr(self._model, "eval"):
-            self._model.eval()
-
-    async def classify_screenshot(
-        self,
-        image_bytes: bytes,
-        metadata: Dict[str, Any],
-        goals: Dict[str, Any],
-    ) -> ClassificationResult:
-        return await asyncio_to_thread(self._classify_sync, image_bytes, metadata, goals)
-
-    def _classify_sync(
-        self,
-        image_bytes: bytes,
-        metadata: Dict[str, Any],
-        goals: Dict[str, Any],
-    ) -> ClassificationResult:
-        self._load()
-        from PIL import Image  # type: ignore
-        import torch  # type: ignore
-
-        image = Image.open(BytesIO(image_bytes)).convert("RGB")
-        prompt = build_classification_prompt(metadata, goals)
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image"},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-
-        processor = self._processor
-        model = self._model
-        text = processor.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True,
-            enable_thinking=False,
-        )
-        inputs = processor(text=[text], images=[image], return_tensors="pt")
-        inputs = {key: value.to(model.device) if hasattr(value, "to") else value for key, value in inputs.items()}
-        with torch.inference_mode():
-            generated = model.generate(**inputs, max_new_tokens=256, do_sample=False)
-        input_ids = inputs.get("input_ids")
-        is_encoder_decoder = bool(getattr(getattr(model, "config", None), "is_encoder_decoder", False))
-        if input_ids is not None and not is_encoder_decoder:
-            generated = [output_ids[len(source_ids):] for source_ids, output_ids in zip(input_ids, generated)]
-        decoded = processor.batch_decode(generated, skip_special_tokens=True)[0]
-        return ClassificationResult.from_dict(extract_json_object(decoded))
-
-
-class TransformersTextCoach(TextCoach):
-    def __init__(self, model_path: str, device: str = "auto") -> None:
-        if not Path(model_path).exists():
-            raise FileNotFoundError(model_path)
-        self.model_path = model_path
-        self.device = device
-        self._pipeline = None
-
-    def _load(self) -> None:
-        if self._pipeline is not None:
-            return
-        from transformers import pipeline  # type: ignore
-
-        target_device = preferred_torch_device() if self.device == "auto" else self.device
-        self._pipeline = pipeline(
-            "text-generation",
-            model=self.model_path,
-            device=target_device,
-            local_files_only=True,
-            trust_remote_code=True,
-        )
-
-    async def generate_intervention(self, context: Dict[str, Any]) -> InterventionMessage:
-        self._load()
-        prompt = json.dumps(context, ensure_ascii=False)
-        output = self._pipeline(prompt, max_new_tokens=180, do_sample=False)[0]["generated_text"]
-        value = extract_json_object(output)
-        return InterventionMessage(
-            title=str(value.get("title") or "Return to the goal"),
-            message=str(value.get("message") or "Return to the current goal."),
-            suggested_next_action=value.get("suggested_next_action"),
-        )
-
-    async def chat(self, messages: list[Dict[str, Any]], tools: list[Dict[str, Any]]) -> Dict[str, Any]:
-        self._load()
-        prompt = json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False)
-        output = self._pipeline(prompt, max_new_tokens=512, do_sample=False)[0]["generated_text"]
-        return {"message": output[-2000:], "tool_calls": []}
-
-
 class MLXVisionClassifier(VisionClassifier):
     def __init__(self, model_path: str) -> None:
         self.model_path = model_path
@@ -299,7 +154,8 @@ class MLXVisionClassifier(VisionClassifier):
         image = Image.open(BytesIO(image_bytes)).convert("RGB")
         prompt = build_classification_prompt(metadata, goals)
         processor = self._processor
-        prompt = apply_chat_template(processor, self._model.config, prompt, num_images=1)
+        # Qwen 3.x thinks before answering unless told not to; we only want the JSON.
+        prompt = apply_chat_template(processor, self._model.config, prompt, num_images=1, enable_thinking=False)
         output = generate(self._model, processor, prompt, image=[image], max_tokens=300, verbose=False)
         text = output.text if hasattr(output, "text") else str(output)
         return ClassificationResult.from_dict(extract_json_object(text))
@@ -326,7 +182,12 @@ class MLXTextCoach(TextCoach):
 
         tokenizer = self._tokenizer
         if hasattr(tokenizer, "apply_chat_template"):
-            prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            try:
+                prompt = tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         else:
             prompt = "\n".join(f"{message.get('role', 'user')}: {message.get('content', '')}" for message in messages)
         output = generate(self._model, tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False)
@@ -464,28 +325,6 @@ def load_runtime() -> tuple[VisionClassifier, TextCoach, RuntimeStatus]:
                 openai_base_url,
             )
 
-        if backend in {"auto", "transformers"} and vision_path and transformers_vlm_available():
-            device = preferred_torch_device()
-            allow_cpu_transformers = os.environ.get("BODYDOUBLE_ALLOW_CPU_TRANSFORMERS", "0") == "1"
-            if device == "cpu" and not allow_cpu_transformers:
-                return MockVisionClassifier(), MockTextCoach(), RuntimeStatus(
-                    "degraded",
-                    "transformers",
-                    vision_path,
-                    text_path,
-                    "No MPS/CUDA accelerator is available; CPU Transformers inference is disabled unless BODYDOUBLE_ALLOW_CPU_TRANSFORMERS=1.",
-                )
-            vision: VisionClassifier = TransformersVisionClassifier(vision_path, device=device)
-            text: TextCoach = TransformersTextCoach(text_path, device=device) if text_path else MockTextCoach()
-            reasons = []
-            if not text_path:
-                reasons.append("Text model path missing; using mock text fallback.")
-            if device == "cpu":
-                reasons.append("No MPS/CUDA accelerator is available; Transformers inference is diagnostic-only on CPU.")
-            health = "healthy" if not reasons else "degraded"
-            reason = " ".join(reasons) or None
-            return vision, text, RuntimeStatus(health, "transformers", vision_path, text_path, reason)
-
         if backend in {"auto", "mlx"} and (mlx_available() or mlx_vlm_available()):
             vision = MLXVisionClassifier(vision_path) if vision_path and mlx_vlm_available() else MockVisionClassifier()
             text = MLXTextCoach(text_path) if text_path and mlx_available() else MockTextCoach()
@@ -552,7 +391,8 @@ def normalize_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def extract_json_object(text: str) -> Dict[str, Any]:
-    text = text.strip()
+    # Drop any reasoning block a thinking model emits before its answer.
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     if text.startswith("{") and text.endswith("}"):
         return json.loads(text)
     match = re.search(r"\{.*\}", text, flags=re.DOTALL)

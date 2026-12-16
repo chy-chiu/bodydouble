@@ -10,12 +10,14 @@ public enum NativeMessageType: String, Codable, Sendable {
     case navigationBlocked = "navigation_blocked"
     case activateTab = "activate_tab"
     case activateTabResult = "activate_tab_result"
+    /// From the Claude Code hook (via `bodydouble-native-host --agent-event`), never from the extension.
+    case agentEvent = "agent_event"
 
     /// Messages the extension may send to the app through the native host.
     public var isExtensionToApp: Bool {
         switch self {
         case .activeTabChanged, .closeTabResult, .hello, .navigationBlocked, .activateTabResult: true
-        case .closeTab, .nativeHostStatus, .enforcementState, .activateTab: false
+        case .closeTab, .nativeHostStatus, .enforcementState, .activateTab, .agentEvent: false
         }
     }
 
@@ -47,6 +49,8 @@ public enum NavigationBlockTrigger: String, Codable, Sendable {
     case sweep
     /// A read-after item saved while the app was unreachable; not a strike.
     case sync
+    /// Outside a session: the site's opens per hour or minutes per day ran out.
+    case budget
 }
 
 public struct NavigationBlockedMessage: Codable, Equatable, Sendable {
@@ -62,6 +66,8 @@ public struct NavigationBlockedMessage: Codable, Equatable, Sendable {
     public var savedToReadAfter: Bool
     public var incognito: Bool
     public var trigger: NavigationBlockTrigger?
+    /// For budget blocks: which limit ran out, e.g. "3 opens in the last hour".
+    public var detail: String?
 
     public init(
         timestamp: Date,
@@ -90,7 +96,7 @@ public struct NavigationBlockedMessage: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case type, timestamp, url, domain, title, incognito, trigger
+        case type, timestamp, url, domain, title, incognito, trigger, detail
         case protocolVersion = "protocol_version"
         case tabID = "tab_id"
         case windowID = "window_id"

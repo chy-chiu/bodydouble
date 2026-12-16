@@ -11,7 +11,6 @@ from bodydouble_inference.runtime import (
     OpenAICompatibleVisionClassifier,
     MLXTextCoach,
     MLXVisionClassifier,
-    TransformersVisionClassifier,
     build_classification_prompt,
     load_runtime,
     mlx_available,
@@ -39,8 +38,14 @@ class MLXRuntimeTests(unittest.TestCase):
             "BODYDOUBLE_MLX_VISION_MODEL": os.environ.pop("BODYDOUBLE_MLX_VISION_MODEL", None),
             "BODYDOUBLE_MLX_TEXT_MODEL": os.environ.pop("BODYDOUBLE_MLX_TEXT_MODEL", None),
             "BODYDOUBLE_ALLOW_MOCK_MODELS": os.environ.get("BODYDOUBLE_ALLOW_MOCK_MODELS"),
+            "BODYDOUBLE_MODEL_CONFIG": os.environ.get("BODYDOUBLE_MODEL_CONFIG"),
+            "BODYDOUBLE_VISION_MODEL": os.environ.pop("BODYDOUBLE_VISION_MODEL", None),
+            "BODYDOUBLE_TEXT_MODEL": os.environ.pop("BODYDOUBLE_TEXT_MODEL", None),
+            "BODYDOUBLE_INFERENCE_BACKEND": os.environ.pop("BODYDOUBLE_INFERENCE_BACKEND", None),
         }
         os.environ["BODYDOUBLE_ALLOW_MOCK_MODELS"] = "1"
+        # Ignore any models the developer has installed on this Mac.
+        os.environ["BODYDOUBLE_MODEL_CONFIG"] = "/nonexistent/bodydouble-models.json"
         try:
             vision, text, status = load_runtime()
             self.assertIn(status.health, {"model_missing", "degraded"})
@@ -93,8 +98,9 @@ class MLXRuntimeTests(unittest.TestCase):
         fake_module = types.ModuleType("mlx_vlm")
         fake_module.load = lambda path: (FakeModel(), object())
 
-        def fake_template(processor, config, prompt, num_images):
+        def fake_template(processor, config, prompt, num_images, **kwargs):
             calls["num_images"] = num_images
+            calls["enable_thinking"] = kwargs.get("enable_thinking")
             return "formatted vision prompt"
 
         def fake_generate(model, processor, prompt, image, max_tokens, verbose):
@@ -122,119 +128,9 @@ class MLXRuntimeTests(unittest.TestCase):
 
         self.assertEqual(result.state, "on_task")
         self.assertEqual(calls["num_images"], 1)
+        self.assertIs(calls["enable_thinking"], False)
         self.assertEqual(calls["prompt"], "formatted vision prompt")
         self.assertEqual(len(calls["images"]), 1)
-
-    def test_transformers_vision_classifier_trims_prompt_tokens_and_validates_schema(self):
-        calls = {}
-
-        class FakeTensor(list):
-            def to(self, device):
-                calls["device"] = device
-                return self
-
-        class FakeProcessor:
-            @classmethod
-            def from_pretrained(cls, path, **kwargs):
-                calls["processor_path"] = path
-                return cls()
-
-            def apply_chat_template(self, messages, tokenize, add_generation_prompt, enable_thinking):
-                calls["messages"] = messages
-                calls["enable_thinking"] = enable_thinking
-                return "formatted local vision prompt"
-
-            def __call__(self, text, images, return_tensors):
-                calls["image_count"] = len(images)
-                return {"input_ids": FakeTensor([FakeTensor([1, 2, 3])])}
-
-            def batch_decode(self, tokens, skip_special_tokens):
-                calls["decoded_tokens"] = tokens
-                return ['{"state":"on_task","category":"work","confidence":0.92,"goal_relevance":0.88,"reason":"Draft visible.","visible_activity_summary":"Draft.","sensitive_content_detected":false}']
-
-        class FakeModel:
-            device = "cpu"
-            config = types.SimpleNamespace(is_encoder_decoder=False)
-
-            @classmethod
-            def from_pretrained(cls, path, **kwargs):
-                calls["model_path"] = path
-                return cls()
-
-            def eval(self):
-                calls["eval"] = True
-
-            def to(self, device):
-                self.device = device
-                calls["model_device"] = device
-                return self
-
-            def generate(self, **kwargs):
-                calls["max_new_tokens"] = kwargs["max_new_tokens"]
-                return [FakeTensor([1, 2, 3, 9, 10])]
-
-        class FakeInferenceMode:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, exc_type, exc, traceback):
-                return False
-
-        fake_transformers = types.ModuleType("transformers")
-        fake_transformers.AutoProcessor = FakeProcessor
-        fake_transformers.AutoModelForVision2Seq = FakeModel
-        fake_transformers.AutoModelForImageTextToText = FakeModel
-        fake_torch = types.ModuleType("torch")
-        fake_torch.inference_mode = FakeInferenceMode
-        fake_torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: False))
-        fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
-        fake_pil = types.ModuleType("PIL")
-
-        class FakeImage:
-            def convert(self, mode):
-                return self
-
-        fake_pil.Image = types.SimpleNamespace(open=lambda source: FakeImage())
-        one_pixel_png = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-        )
-        with tempfile.TemporaryDirectory() as model_path, patch.dict(
-            sys.modules,
-            {"transformers": fake_transformers, "torch": fake_torch, "PIL": fake_pil},
-        ):
-            import asyncio
-
-            classifier = TransformersVisionClassifier(model_path)
-            result = asyncio.run(
-                classifier.classify_screenshot(one_pixel_png, {"appName": "Editor"}, {"primaryGoal": "Write"})
-            )
-
-        self.assertEqual(result.state, "on_task")
-        self.assertEqual(calls["decoded_tokens"], [[9, 10]])
-        self.assertEqual(calls["image_count"], 1)
-        self.assertEqual(calls["max_new_tokens"], 256)
-        self.assertEqual(calls["model_device"], "cpu")
-        self.assertFalse(calls["enable_thinking"])
-        self.assertTrue(calls["eval"])
-
-    def test_transformers_cpu_runtime_requires_explicit_opt_in(self):
-        with tempfile.TemporaryDirectory() as model_path, patch.dict(
-            os.environ,
-            {
-                "BODYDOUBLE_INFERENCE_BACKEND": "transformers",
-                "BODYDOUBLE_VISION_MODEL": model_path,
-                "BODYDOUBLE_ALLOW_MOCK_MODELS": "1",
-            },
-            clear=True,
-        ), patch("bodydouble_inference.runtime.transformers_vlm_available", return_value=True), patch(
-            "bodydouble_inference.runtime.preferred_torch_device", return_value="cpu"
-        ):
-            vision, text, status = load_runtime()
-
-        self.assertEqual(status.health, "degraded")
-        self.assertIn("disabled", status.reason)
-        self.assertNotIsInstance(vision, TransformersVisionClassifier)
-        self.assertIsNotNone(text)
 
     def test_metadata_normalization_accepts_swift_keys(self):
         normalized = normalize_metadata({"appName": "Game", "windowTitle": "Play"})

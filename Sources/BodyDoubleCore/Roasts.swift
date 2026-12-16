@@ -115,12 +115,14 @@ public enum RoastTemplates {
     /// Slots: {goal} {site} {minutes} {strike} {left}
     public static let all: [RoastTemplate] = [
         RoastTemplate(minIntensity: 1, title: "Back to it", message: "{site} isn't on the plan. {goal} is. Pick up where you left off."),
-        RoastTemplate(minIntensity: 1, title: "That tab's gone", message: "{minutes} minutes into this unit. The hard part is right here, not on {site}."),
+        RoastTemplate(minIntensity: 1, title: "Your agents are waiting", message: "{agents} waiting on your review, and you're on {site}. Go unblock them."),
+        RoastTemplate(minIntensity: 2, title: "Outworked by software", message: "{agents} waiting on you while you check {site}. The robots are more focused than you right now."),
+        RoastTemplate(minIntensity: 1, title: "That tab's gone", message: "{minutes} minutes into this session. The hard part is right here, not on {site}."),
         RoastTemplate(minIntensity: 1, title: "Short break, long scroll", message: "The 'short break' on {site} never ends. {goal} does. Go finish it."),
         RoastTemplate(minIntensity: 1, title: "Not now", message: "{site} will still be there tonight. {goal} won't write itself."),
         RoastTemplate(minIntensity: 1, title: "Strike {strike}", message: "Strike {strike}. Smallest possible next step on {goal}, then breathe."),
         RoastTemplate(minIntensity: 1, title: "Feeds can wait", message: "Stuck is normal. Scrolling won't unstick it. Write one ugly sentence for {goal}."),
-        RoastTemplate(minIntensity: 1, title: "{left} minutes left", message: "{left} minutes left in this unit. Spend them on {goal}, not {site}."),
+        RoastTemplate(minIntensity: 1, title: "{left} minutes left", message: "{left} minutes left in this session. Spend them on {goal}, not {site}."),
         RoastTemplate(minIntensity: 2, title: "Nice try", message: "Typing {site} from muscle memory again. Your hands know the way out; send them back to {goal}."),
         RoastTemplate(minIntensity: 2, title: "Caught you", message: "{minutes} minutes in and you already miss {site}? {goal} is lonelier than you think."),
         RoastTemplate(minIntensity: 2, title: "Strike {strike}, champ", message: "Strike {strike}. Nobody on {site} is going to do {goal} for you."),
@@ -144,12 +146,14 @@ public enum RoastTemplates {
         let goal = Self.shorten(context.unitGoal, to: 70)
         let site = context.attempted.map { Self.shorten($0, to: 40) } ?? "that feed"
         let left = context.minutesLeft.map(String.init) ?? "Some"
+        let agents = context.agentsWaiting.map { $0 == 1 ? "1 agent is" : "\($0) agents are" } ?? "Your agents are"
         func fill(_ text: String) -> String {
             text.replacingOccurrences(of: "{goal}", with: goal)
                 .replacingOccurrences(of: "{site}", with: site)
                 .replacingOccurrences(of: "{minutes}", with: String(context.minutesIntoUnit))
                 .replacingOccurrences(of: "{strike}", with: String(context.strikeNumber ?? 1))
                 .replacingOccurrences(of: "{left}", with: left)
+                .replacingOccurrences(of: "{agents}", with: agents)
         }
         return RoastLine(
             title: String(fill(template.title).prefix(60)),
@@ -163,6 +167,7 @@ public enum RoastTemplates {
     public static func fallback(context: RoastContext, seed: Int) -> RoastLine {
         var candidates = all.filter { $0.minIntensity <= context.roastIntensity }
         if context.minutesLeft == nil { candidates.removeAll { $0.title.contains("{left}") || $0.message.contains("{left}") } }
+        if (context.agentsWaiting ?? 0) == 0 { candidates.removeAll { $0.title.contains("{agents}") || $0.message.contains("{agents}") } }
         let rendered = candidates.map { render($0, context: context) }
         let fresh = rendered.filter { !context.recentLinesToAvoid.contains($0.message) }
         let pool = fresh.isEmpty ? rendered : fresh
@@ -181,14 +186,14 @@ public enum RoastTemplates {
 public enum RoastPrompts {
     public static let system = """
     You write one-line roasts for BodyDouble, a virtual body double for one adult with ADHD who \
-    asked to be roasted. A feed site (reddit, Hacker News, X) was just closed during a work unit. \
+    asked to be roasted. A feed site (reddit, Hacker News, X) was just closed during a work session. \
     Your line appears on a reminder card next to a "Back to it" button.
 
     Rules:
-    - Be funny, specific and short. Use the facts given: the unit goal, the site, the minute, the strike number, agents waiting.
+    - Be funny, specific and short. Use the facts given: the session goal, the site, the minute, the strike number, agents waiting.
     - roast_intensity 1 is dry and kind; 2 is cheeky; 3 allows founder-ego jabs such as "this is why you're not a billionaire founder yet".
     - Never mock the person's worth, body, diagnosis or mental health. Mock the behaviour.
-    - suggested_next_action is one concrete, small step toward the unit goal (use first_step if given).
+    - suggested_next_action is one concrete, small step toward the session goal (use first_step if given).
     - Do not repeat or closely paraphrase anything in recent_lines_to_avoid.
     - Plain text only: no URLs, no markdown, no emoji.
     - title at most 60 characters, message at most 200, suggested_next_action at most 160.
@@ -216,12 +221,12 @@ public enum RoastPrompts {
     }
 
     public static let blockerSystem = """
-    You help one adult with ADHD who keeps drifting to feed sites during a work unit. They just said \
+    You help one adult with ADHD who keeps drifting to feed sites during a work session. They just said \
     what is blocking them. Reply warm and practical, never roasting or lecturing.
 
-    - next_step: one concrete action that takes under 5 minutes and moves the unit goal forward. Start with a verb. At most 160 characters.
+    - next_step: one concrete action that takes under 5 minutes and moves the session goal forward. Start with a verb. At most 160 characters.
     - encouragement: one short honest sentence, not cheesy. At most 160 characters.
-    - proposed_goal_rewrite: only if the goal is too big or vague, a smaller concrete rewrite of the unit goal; otherwise an empty string.
+    - proposed_goal_rewrite: only if the goal is too big or vague, a smaller concrete rewrite of the session goal; otherwise an empty string.
     - Plain text only: no URLs, no markdown.
     """
 

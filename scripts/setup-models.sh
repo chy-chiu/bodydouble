@@ -6,13 +6,12 @@ command_name="${1:-status}"
 show_status() {
   PYTHONPATH=inference python3 -m bodydouble_inference.model_setup status
   PYTHONPATH=inference python3 - <<'PY'
-from bodydouble_inference.runtime import load_runtime, mlx_available, mlx_vlm_available, transformers_vlm_available
+from bodydouble_inference.runtime import load_runtime, mlx_available, mlx_vlm_available
 
 _, _, status = load_runtime()
 print("Runtime:", status.to_dict())
 print("mlx-lm available:", mlx_available())
 print("mlx-vlm available:", mlx_vlm_available())
-print("Transformers VLM available:", transformers_vlm_available())
 PY
 }
 

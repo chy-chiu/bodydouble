@@ -22,7 +22,7 @@ import Testing
             box.lock.lock(); box.blocked.append(message); box.lock.unlock()
         }
     }
-    let state = EnforcementStateMessage.make(dayState: .unit, rules: FeedBlockingDefaults.feedRules(), now: Date(), workingDayEnd: nil)
+    let state = EnforcementStateMessage.make(dayState: .unit, rules: FeedBlockingDefaults.feedRules(), now: Date())
     service.updateEnforcementState(state)
 
     let socket = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("bd-host-\(UUID().uuidString.prefix(8)).sock")

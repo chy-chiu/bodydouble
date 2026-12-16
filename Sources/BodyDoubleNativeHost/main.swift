@@ -106,5 +106,40 @@ final class NativeHost: @unchecked Sendable {
     }
 }
 
+/// Claude Code hook mode: read the hook's JSON from stdin, send it to the app, or append it to
+/// agents.jsonl when the app is not running. Always exits 0 and never blocks Claude Code for long.
+func runAgentEventMode() -> Never {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    guard let message = AgentEventMessage.fromHookInput(input, now: Date()),
+          let payload = try? AgentEventMessage.encoder.encode(message) else { exit(0) }
+    let socketURL: URL
+    if let override = ProcessInfo.processInfo.environment["BODYDOUBLE_BRIDGE_SOCKET"], !override.isEmpty {
+        socketURL = URL(fileURLWithPath: override)
+    } else {
+        socketURL = (try? UnixSocketPaths.defaultBridgeSocket()) ?? URL(fileURLWithPath: "/tmp/bodydouble-vivaldi-native-bridge.sock")
+    }
+    if (try? UnixSocketClient(socketURL: socketURL).send(payload, responseTimeoutMilliseconds: 300)) != nil {
+        exit(0)
+    }
+    let directory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/BodyDouble", isDirectory: true)
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let file = directory.appendingPathComponent("agents.jsonl")
+    var line = payload
+    line.append(0x0A)
+    if let handle = try? FileHandle(forWritingTo: file) {
+        handle.seekToEndOfFile()
+        handle.write(line)
+        try? handle.close()
+    } else {
+        try? line.write(to: file)
+    }
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--agent-event") {
+    runAgentEventMode()
+}
+
 let nativeHost = NativeHost(input: .standardInput, output: .standardOutput, error: .standardError)
 nativeHost.run()

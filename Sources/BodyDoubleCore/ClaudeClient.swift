@@ -54,14 +54,18 @@ public struct ClaudeClient: Sendable {
     public var endpoint: URL
     public var apiKeyProvider: @Sendable () -> String?
     public var transport: any HTTPTransport
+    /// Which API the text features use. `.openAIResponses` routes every call to `OpenAIResponses`.
+    public var settings: TextProviderSettings
 
     public init(
-        endpoint: URL = URL(string: "https://api.anthropic.com/v1/messages")!,
+        endpoint: URL? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
+        settings: TextProviderSettings = TextProviderSettings(),
         apiKeyProvider: @escaping @Sendable () -> String?
     ) {
-        self.endpoint = endpoint
+        self.endpoint = endpoint ?? settings.anthropicEndpoint
         self.transport = transport
+        self.settings = settings
         self.apiKeyProvider = apiKeyProvider
     }
 
@@ -117,6 +121,9 @@ public struct ClaudeClient: Sendable {
         maxTokens: Int = 4000,
         timeout: TimeInterval = 30
     ) async throws -> Data {
+        if settings.provider == .openAIResponses {
+            return try await responsesStructuredJSON(model: model, system: system, user: user, effort: effort, schemaJSON: schemaJSON, maxTokens: maxTokens, timeout: timeout)
+        }
         let request = try makeRequest(
             model: model,
             system: system,

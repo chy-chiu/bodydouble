@@ -21,23 +21,53 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     private let state = MenuAppState()
     private var statusItem: NSStatusItem?
-    private var monitoringMenuItem: NSMenuItem?
-    private var workWindowMenuItem: NSMenuItem?
-    private var goalMenuItem: NSMenuItem?
-    private var activityMenuItem: NSMenuItem?
-    private var totalsMenuItem: NSMenuItem?
-    private var episodeMenuItem: NSMenuItem?
     private var pauseMenuItem: NSMenuItem?
+    private var startMenuItem: NSMenuItem?
+    private var endSessionMenuItem: NSMenuItem?
+    private var dayMenuItem: NSMenuItem?
+    private var progressMenuItem: NSMenuItem?
+    private var planMenuItem: NSMenuItem?
+    private var statusTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         BodyDoubleDebugFileLog.write("applicationDidFinishLaunching")
         installMainMenu()
         installStatusMenu()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            BodyDoubleDebugFileLog.write("auto-opening BodyDouble dashboard")
-            self.state.showProductWindow(tab: .today)
-            self.state.promptForGoalIfNeeded()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateStatusTitle() }
         }
+        statusTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// The unit, break or pause countdown sits next to the menu bar icon.
+    private func updateStatusTitle() {
+        let text = state.day.menuBarText
+        let title = text.map { " " + $0 } ?? ""
+        if statusItem?.button?.title != title {
+            statusItem?.button?.title = title
+            statusItem?.button?.imagePosition = .imageLeading
+        }
+    }
+
+    /// Lets an open timelapse finish writing (up to 3 s) before the app exits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard state.timelapse.isRecording else { return .terminateNow }
+        let timelapse = state.timelapse
+        Task { @MainActor in
+            let finished = Task { await timelapse.finishForQuit() }
+            let deadline = Task { try? await Task.sleep(for: .seconds(3)) }
+            _ = await Task {
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { await finished.value }
+                    group.addTask { await deadline.value }
+                    await group.next()
+                    group.cancelAll()
+                }
+            }.value
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -46,27 +76,17 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     @objc private func openDashboard() { state.showProductWindow(tab: .today) }
     @objc private func openChat() { state.showProductWindow(tab: .chat) }
-    @objc private func editGoals() { state.showProductWindow(tab: .goals) }
     @objc private func openSettings() { state.showSettingsWindow() }
-    @objc private func openAssistant() { state.showAssistantWindow() }
+    @objc private func toggleBuddy() { state.buddy.toggle() }
     @objc private func toggleMonitoring() { state.toggleMonitoringPause() }
+    @objc private func openPlanning() { state.day.openPlanning() }
+    @objc private func startUnitNow() { state.day.showAdHocPrompt() }
+    @objc private func endDay() { state.day.requestEndDay() }
+    @objc private func endSession() { state.day.endSessionPrompt() }
 
-    @objc private func openDebugConsole() {
-        BodyDoubleDebugFileLog.write("openDebugConsole menu action")
-        state.showDebugConsole()
-    }
 
-    @objc private func sampleForegroundApp() {
-        state.sampleForegroundApp()
-    }
 
-    @objc private func classifyScreen() {
-        state.classifyScreenWithSidecar()
-    }
 
-    @objc private func sendTestNotification() {
-        state.sendTestNotification()
-    }
 
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
@@ -74,55 +94,54 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     private func installStatusMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let image = NSImage(systemSymbolName: "person.crop.circle.badge.clock", accessibilityDescription: "BodyDouble") {
-            image.isTemplate = true
+        if let image = AppIcons.menuBarImage() {
             item.button?.image = image
         } else {
             item.button?.title = "BD"
         }
         let menu = NSMenu()
         menu.delegate = self
-        monitoringMenuItem = addStatusLine("Monitoring: starting", to: menu)
-        workWindowMenuItem = addStatusLine("Work window: loading", to: menu)
-        goalMenuItem = addStatusLine("Goal: not set", to: menu)
-        activityMenuItem = addStatusLine("Activity: uncertain", to: menu)
-        totalsMenuItem = addStatusLine("Today: 0m focus · 0m distracted", to: menu)
-        episodeMenuItem = addStatusLine("Episode: none", to: menu)
+        dayMenuItem = addStatusLine("No plan", to: menu)
+        progressMenuItem = addStatusLine("", to: menu)
         menu.addItem(.separator())
-        add(menuItem: "Open Dashboard", action: #selector(openDashboard), to: menu)
-        add(menuItem: "Open Chat", action: #selector(openChat), to: menu)
-        add(menuItem: "Edit Goals", action: #selector(editGoals), to: menu)
-        add(menuItem: "Settings", action: #selector(openSettings), to: menu)
-        add(menuItem: "Virtual Assistant", action: #selector(openAssistant), to: menu)
-        let pause = NSMenuItem(title: "Pause", action: #selector(toggleMonitoring), keyEquivalent: "")
-        pause.target = self
-        menu.addItem(pause)
+        planMenuItem = add(menuItem: "Plan Today…", action: #selector(openPlanning), to: menu)
+        startMenuItem = add(menuItem: "Start a Session Now", action: #selector(startUnitNow), to: menu)
+        startMenuItem?.toolTip = "⌃⌥⌘B from anywhere"
+        endSessionMenuItem = add(menuItem: "End Session…", action: #selector(endSession), to: menu)
+        add(menuItem: "End Day…", action: #selector(endDay), to: menu)
+        // Pause is hidden: it appears in place of End Day only while ⌥ is held (or while paused).
+        let pause = add(menuItem: "Pause…", action: #selector(toggleMonitoring), to: menu)
+        pause.keyEquivalentModifierMask = .option
+        pause.isAlternate = true
         pauseMenuItem = pause
         menu.addItem(.separator())
-        add(menuItem: "Open Debug Console", action: #selector(openDebugConsole), to: menu)
-        add(menuItem: "Sample Foreground App", action: #selector(sampleForegroundApp), to: menu)
-        add(menuItem: "Classify Screen with HTTP VLM", action: #selector(classifyScreen), to: menu)
-        add(menuItem: "Send Test Notification", action: #selector(sendTestNotification), to: menu)
+        add(menuItem: "Dashboard", action: #selector(openDashboard), to: menu)
+        add(menuItem: "Chat", action: #selector(openChat), to: menu)
+        add(menuItem: "Show/Hide Buddy", action: #selector(toggleBuddy), to: menu)
+        add(menuItem: "Settings…", action: #selector(openSettings), to: menu)
         menu.addItem(.separator())
-        add(menuItem: "Quit", action: #selector(quit), to: menu)
+        add(menuItem: "Quit BodyDouble", action: #selector(quit), to: menu)
         item.menu = menu
         statusItem = item
         BodyDoubleDebugFileLog.write("status menu installed")
     }
 
+    /// Only cheap in-memory reads here: anything slow delays the menu appearing.
     func menuWillOpen(_ menu: NSMenu) {
-        state.refreshProductData()
-        monitoringMenuItem?.title = "Monitoring: \(state.monitoringStatus)"
-        workWindowMenuItem?.title = "Work window: \(state.currentWorkWindow)"
-        goalMenuItem?.title = "Goal: \(state.currentGoal?.primaryGoal ?? "not set")"
-        activityMenuItem?.title = "Activity: \(state.activityState.displayName)"
-        totalsMenuItem?.title = String(
-            format: "Today: %.0fm focus · %.0fm distracted",
-            state.todayMetrics?.onTaskMinutes ?? 0,
-            state.todayMetrics?.distractedMinutes ?? 0
-        )
-        episodeMenuItem?.title = state.activeEpisode.map { "Episode: \($0.category.displayName), stage \($0.highestInterventionStage)" } ?? "Episode: none"
-        pauseMenuItem?.title = state.monitoringPaused ? "Resume" : "Pause"
+        guard menu === statusItem?.menu else { return }
+        let day = state.day
+        dayMenuItem?.title = day.menuBarText.map { "\(day.statusLine) · \($0)" } ?? day.statusLine
+        let planned = day.units.filter { $0.status != .skipped }.count
+        let done = day.units.filter { $0.status == .done || $0.status == .partial }.count
+        progressMenuItem?.title = planned == 0 ? "Today: nothing planned" : "Today: \(done)/\(planned) sessions · \(state.feed.todayStrikes.count) strikes"
+        let inSession = day.activeUnit != nil
+        startMenuItem?.isHidden = inSession
+        endSessionMenuItem?.isHidden = !inSession
+        let paused = day.activePause != nil
+        pauseMenuItem?.title = paused ? "Resume" : "Pause…"
+        pauseMenuItem?.isAlternate = !paused
+        pauseMenuItem?.keyEquivalentModifierMask = paused ? [] : .option
+        planMenuItem?.isHidden = day.plan?.committedAt != nil && day.plan?.noWork == false
     }
 
     private func installMainMenu() {
@@ -134,24 +153,11 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
-        let debugMenuItem = NSMenuItem()
-        let debugMenu = NSMenu(title: "Debug")
-        let openItem = NSMenuItem(title: "Open Debug Console", action: #selector(openDebugConsole), keyEquivalent: "d")
-        openItem.keyEquivalentModifierMask = [.command, .shift]
-        openItem.target = self
-        debugMenu.addItem(openItem)
-        debugMenu.addItem(.separator())
-        debugMenu.addItem(withTitle: "Sample Foreground App", action: #selector(sampleForegroundApp), keyEquivalent: "").target = self
-        debugMenu.addItem(withTitle: "Classify Screen with HTTP VLM", action: #selector(classifyScreen), keyEquivalent: "").target = self
-        debugMenu.addItem(withTitle: "Send Test Notification", action: #selector(sendTestNotification), keyEquivalent: "").target = self
-        debugMenuItem.submenu = debugMenu
-        mainMenu.addItem(debugMenuItem)
 
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Dashboard", action: #selector(openDashboard), keyEquivalent: "1").target = self
         windowMenu.addItem(withTitle: "Chat", action: #selector(openChat), keyEquivalent: "2").target = self
-        windowMenu.addItem(withTitle: "Goals", action: #selector(editGoals), keyEquivalent: "3").target = self
         windowMenu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",").target = self
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
@@ -160,10 +166,12 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         BodyDoubleDebugFileLog.write("main menu installed")
     }
 
-    private func add(menuItem title: String, action: Selector, to menu: NSMenu) {
+    @discardableResult
+    private func add(menuItem title: String, action: Selector, to menu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
         menu.addItem(item)
+        return item
     }
 
     private func addStatusLine(_ title: String, to menu: NSMenu) -> NSMenuItem {
@@ -191,126 +199,7 @@ enum BodyDoubleDebugFileLog {
     }
 }
 
-struct DebugConsoleView: View {
-    @ObservedObject var state: MenuAppState
-
-    var body: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 10) {
-                GroupBox("Actions") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button("Refresh all state") { state.refreshAllDebugState() }
-                        Button("Run deterministic sample") { state.runSample() }
-                        Button("Sample foreground app") { state.sampleForegroundApp() }
-                        Button("Capture screens in memory") { state.captureScreensInMemory() }
-                        Button("Check inference health") { state.checkInferenceHealth() }
-                        Button("Classify screen with HTTP VLM") { state.classifyScreenWithSidecar() }
-                        Button("Refresh browser bridge") { state.refreshBrowserDebugState() }
-                        Button("Queue close current browser tab") { state.queueCloseCurrentBrowserTab() }
-                        Button("Refresh permissions") { state.refreshPermissionStatus() }
-                        Button("Request Accessibility") { state.requestAccessibility() }
-                        Button("Request Screen Recording") { state.requestScreenRecording() }
-                        Button("Request notifications") { state.requestNotifications() }
-                        Button("Open notification settings") { state.openNotificationSettings() }
-                        Button("Send test notification") { state.sendTestNotification() }
-                        Button("Clear log") { state.clearDebugLog() }
-                    }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                }
-
-                GroupBox("Sockets") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        DebugRow("Bridge", state.bridgeSocketPath)
-                        DebugRow("Inference HTTP", state.inferenceHTTPBaseURL)
-                        DebugRow("Inference model", state.inferenceModel)
-                        DebugRow("Legacy sidecar", state.inferenceSocketExists ? "exists" : "missing")
-                    }
-                    .padding(8)
-                }
-
-                Spacer()
-            }
-            .padding()
-            .frame(minWidth: 280, idealWidth: 320, maxWidth: 360)
-
-            VStack(alignment: .leading, spacing: 12) {
-                GroupBox("State") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        DebugRow("Monitoring", state.monitoringStatus)
-                        DebugRow("Activity", state.activityState.rawValue)
-                        DebugRow("Category", state.classificationCategory)
-                        DebugRow("Confidence", state.classificationConfidence)
-                        DebugRow("Goal relevance", state.classificationGoalRelevance)
-                        DebugRow("Source", state.classificationSource)
-                        DebugRow("Reason", state.classificationReason)
-                        DebugRow("Foreground", state.foregroundStatus)
-                        DebugRow("Window title", state.windowTitleStatus)
-                        DebugRow("Browser", state.browserStatus)
-                        DebugRow("Capture", state.captureStatus)
-                        DebugRow("Inference", state.inferenceStatus)
-                        DebugRow("Notifications", state.notificationStatus)
-                        DebugRow("Permissions", state.permissionStatus)
-                    }
-                    .padding(8)
-                }
-
-                HSplitView {
-                    DebugTextPanel(title: "Last Inference Payload", text: state.lastInferencePayload)
-                    DebugTextPanel(title: "Last Response / Bridge Payload", text: state.lastResponsePayload)
-                }
-                .frame(minHeight: 220)
-
-                DebugTextPanel(title: "Debug Log", text: state.debugLog)
-                    .frame(minHeight: 260)
-            }
-            .padding()
-        }
-    }
-}
-
-struct DebugRow: View {
-    var label: String
-    var value: String
-
-    init(_ label: String, _ value: String) {
-        self.label = label
-        self.value = value
-    }
-
-    var body: some View {
-        HStack(alignment: .top) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 110, alignment: .leading)
-            Text(value)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-struct DebugTextPanel: View {
-    var title: String
-    var text: String
-
-    var body: some View {
-        GroupBox(title) {
-            ScrollView {
-                Text(text.isEmpty ? "(empty)" : text)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-        }
-    }
-}
-
-private enum DebugInferenceError: Error, CustomStringConvertible {
+private enum InferenceRequestError: Error, CustomStringConvertible {
     case invalidURL(String)
     case httpStatus(Int, String)
     case invalidResponse(String)
@@ -384,7 +273,6 @@ final class MenuAppState: ObservableObject {
     @Published var monitoringPaused = false
     @Published var manualMonitoringEnabled = false
     @Published var launchAtLoginEnabled = false
-    @Published var assistantAlwaysOnTop = false
     @Published var coachingPrompt = "Be direct, calm, specific, and help me choose the smallest useful next action."
     @Published var coachingExamples = "This is avoidance. Close it before five minutes becomes two hours.\nYou do not need to feel ready. Do the smallest next step."
     @Published var pendingProposal: ChatWriteProposal?
@@ -393,7 +281,27 @@ final class MenuAppState: ObservableObject {
     @Published var weeklySummary: WeeklySummary?
     @Published var summaryGenerationInFlight = false
     @Published var goalPromptRepeatMinutes = 5.0
-    @Published var idleThresholdSeconds = 300.0
+    @Published var idleThresholdSeconds = 600.0
+    private var presence = PresenceTracker()
+    private var presenceCheckRunning = false
+
+    /// Seconds since the user was last known to be at the Mac: input, or seen on camera.
+    /// After a minute without input the camera is checked every 15 s (in the background).
+    func presentIdleSeconds(now: Date = Date()) -> TimeInterval {
+        let raw = IdleTimeReader.idleSeconds()
+        if presence.shouldCheck(rawIdle: raw, now: now), !presenceCheckRunning {
+            presenceCheckRunning = true
+            let image = timelapse.presenceImage
+            Task.detached(priority: .utility) {
+                let visible = image.map(PresenceDetector.personVisible(in:))
+                await MainActor.run {
+                    self.presence.record(visible: visible, now: Date())
+                    self.presenceCheckRunning = false
+                }
+            }
+        }
+        return presence.effectiveIdle(rawIdle: raw, now: now)
+    }
     @Published var montageMaximumSide = 2048.0
     @Published var episodeTimeoutSeconds = 4 * 60 * 60.0
     @Published var currentWorkWindow = "Manual / always on"
@@ -401,16 +309,17 @@ final class MenuAppState: ObservableObject {
     var store: SQLiteStore?
     let bridgeService = NativeBridgeService()
     lazy var feed = FeedEnforcementController(app: self)
+    lazy var day = DayController(app: self)
+    lazy var buddy = BuddyController(app: self)
+    lazy var timelapse = TimelapseController(app: self)
     private let screenCapture = ScreenCaptureKitService()
     let notifications = NotificationService.sharedIfAvailable
     var inferenceClient: InferenceSidecarClient?
     private var sidecarSupervisor: SidecarProcessSupervisor?
     private var bridgeServer: NativeBridgeSocketServer?
     private var debugWindow: NSWindow?
-    private var debugHostingController: NSHostingController<DebugConsoleView>?
     var productWindow: NSWindow?
     var settingsWindow: NSWindow?
-    var assistantWindow: NSWindow?
     var goalPromptWindow: NSWindow?
     var overlayWindows: [NSWindow] = []
     var interventionWindow: NSWindow?
@@ -441,7 +350,7 @@ final class MenuAppState: ObservableObject {
             inferenceSocketPath = inferenceSocket.path
             inferenceClient = InferenceSidecarClient(socketURL: inferenceSocket)
             configureManagedSidecar(inferenceSocket: inferenceSocket)
-            eventCount = (try? store?.fetchActivityEvents().count) ?? 0
+            eventCount = (try? store?.countActivityEvents()) ?? 0
             try startBridge()
             appendLog("App initialized. Store: \(storeURL.path)")
             refreshProductData()
@@ -450,7 +359,10 @@ final class MenuAppState: ObservableObject {
             startHeartbeatAndSampling()
             refreshPermissionStatus()
             refreshNotificationStatus()
+            day.start()
             feed.start()
+            timelapse.start()
+            buddy.start()
             refreshProductData()
         } catch {
             monitoringStatus = "Degraded: \(shortError(error))"
@@ -459,6 +371,9 @@ final class MenuAppState: ObservableObject {
     }
 
     func stopManagedServices() {
+        day.stop()
+        buddy.stop()
+        timelapse.stopAll()
         feed.stop()
         samplingTimer?.invalidate()
         heartbeatTimer?.invalidate()
@@ -468,8 +383,12 @@ final class MenuAppState: ObservableObject {
 
     private func configureManagedSidecar(inferenceSocket: URL) {
         let environment = ProcessInfo.processInfo.environment
-        guard let executable = environment["BODYDOUBLE_SIDECAR_PYTHON"], !executable.isEmpty,
-              let moduleRoot = environment["BODYDOUBLE_SIDECAR_MODULE_ROOT"], !moduleRoot.isEmpty else {
+        let info = Bundle.main.infoDictionary ?? [:]
+        // Environment first (development), then the paths the build script wrote into Info.plist.
+        guard let executable = environment["BODYDOUBLE_SIDECAR_PYTHON"] ?? info["BDSidecarPython"] as? String, !executable.isEmpty,
+              let moduleRoot = environment["BODYDOUBLE_SIDECAR_MODULE_ROOT"] ?? info["BDSidecarModuleRoot"] as? String, !moduleRoot.isEmpty,
+              FileManager.default.isExecutableFile(atPath: executable) else {
+            inferenceStatus = "Local vision model not set up"
             return
         }
         var childEnvironment = environment
@@ -488,59 +407,6 @@ final class MenuAppState: ObservableObject {
         }
         sidecarSupervisor = supervisor
         supervisor.start()
-    }
-
-    func showDebugConsole() {
-        BodyDoubleDebugFileLog.write("showDebugConsole called")
-        NSApp.setActivationPolicy(.regular)
-        if let debugWindow {
-            BodyDoubleDebugFileLog.write("raising existing debug window visible=\(debugWindow.isVisible)")
-            debugWindow.deminiaturize(nil)
-            placeDebugWindow(debugWindow)
-            debugWindow.makeKeyAndOrderFront(nil)
-            debugWindow.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
-            appendLog("Raised existing debug console.")
-            return
-        }
-
-        BodyDoubleDebugFileLog.write("creating debug window")
-        let hostingController = NSHostingController(rootView: DebugConsoleView(state: self))
-        hostingController.view.frame = NSRect(x: 0, y: 0, width: 1120, height: 760)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "BodyDouble Debug Console"
-        window.contentViewController = hostingController
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 900, height: 620)
-        window.setContentSize(NSSize(width: 1120, height: 760))
-        window.level = .normal
-        window.collectionBehavior = [.moveToActiveSpace]
-        placeDebugWindow(window)
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-        debugWindow = window
-        debugHostingController = hostingController
-        BodyDoubleDebugFileLog.write("debug window ordered front visible=\(window.isVisible) frame=\(window.frame)")
-        appendLog("Opened debug console.")
-    }
-
-    private func placeDebugWindow(_ window: NSWindow) {
-        let size = NSSize(width: 1120, height: 760)
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 80, y: 80, width: 1440, height: 900)
-        let width = min(size.width, max(900, screenFrame.width - 80))
-        let height = min(size.height, max(620, screenFrame.height - 80))
-        let origin = NSPoint(
-            x: screenFrame.midX - width / 2,
-            y: screenFrame.midY - height / 2
-        )
-        window.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
-        BodyDoubleDebugFileLog.write("placed debug window frame=\(window.frame) screen=\(screenFrame)")
     }
 
     func appendLogFromView(_ message: String) {
@@ -572,19 +438,19 @@ final class MenuAppState: ObservableObject {
     func sampleForegroundApp() {
         defer { feed.pushEnforcementState() }
         let now = Date()
-        let scheduledWindowActive = schedule.windows.isEmpty || schedule.activeWindow(at: now) != nil
+        let dayState = day.currentState(at: now)
+        let scheduledWindowActive = dayState != .off || schedule.activeWindow(at: now) != nil
         let monitoringWindowActive = scheduledWindowActive || manualMonitoringEnabled
         updateCurrentWorkWindowStatus(at: now)
-        if !monitoringWindowActive {
-            monitoringStatus = "Outside work window"
-            if activeEpisode != nil { finishEpisode(outcome: .monitoringStopped) }
-            return
-        }
+        // Outside the work window activity is still recorded and classified (for the timeline and
+        // the weekly summary), but nothing intervenes: no episodes, nudges or returns.
+        let intervening = monitoringWindowActive
+        if !intervening, activeEpisode != nil { finishEpisode(outcome: .monitoringStopped) }
         if let episode = activeEpisode,
            now.timeIntervalSince(episode.confirmedAt) >= episodeTimeoutSeconds {
             finishEpisode(outcome: .stillDistracted)
         }
-        guard var observation = ForegroundApplicationReader.current() else {
+        guard var observation = ForegroundApplicationReader.current(idleSeconds: presentIdleSeconds(now: now)) else {
             monitoringStatus = "No foreground app"
             foregroundStatus = "No foreground app"
             appendLog("Foreground sample failed: NSWorkspace returned no frontmost app.")
@@ -607,27 +473,34 @@ final class MenuAppState: ObservableObject {
         ].joined(separator: "|")
         observation.appOrTabChanged = contextKey != lastObservationContextKey
         lastObservationContextKey = contextKey
-        monitoringStatus = monitoringPaused ? "Paused" : (manualMonitoringEnabled && !scheduledWindowActive ? "Active (manual)" : "Active")
+        monitoringStatus = monitoringPaused ? "Paused" : !intervening ? "Recording (outside work window)"
+            : (manualMonitoringEnabled && !scheduledWindowActive ? "Active (manual)" : "Active")
         foregroundStatus = "\(observation.appName) (\(observation.appBundleID), pid \(observation.processID))"
         windowTitleStatus = observation.windowTitle ?? "(no AX title)"
         lastResponsePayload = prettyJSON(observation) ?? String(describing: observation)
         appendLog("Foreground sample: \(foregroundStatus), title: \(windowTitleStatus)")
         let rules = (try? store?.fetchRules()) ?? []
         let engine = MonitoringEngine(ruleEngine: RuleEngine(rules: rules, idleThreshold: idleThresholdSeconds))
-        let result = engine.process(
+        var result = engine.process(
             observation: observation,
-            activeGoal: currentGoal,
-            activeEpisode: activeEpisode,
+            activeGoal: activeGoalContext,
+            activeEpisode: intervening ? activeEpisode : nil,
             now: Date(),
             recentClassifications: snapshot.activityEvents
         )
+        if !intervening {
+            result.episode = nil
+            result.intervention = nil
+        }
         activeEpisode = result.episode
         updateClassificationState(from: result.event)
         persist(result: result)
-        handleIntervention(result)
-        handleProductiveOffTask(event: result.event)
-        observeReturn(event: result.event)
-        feed.observe(event: result.event, observation: observation)
+        if intervening {
+            handleIntervention(result)
+            handleProductiveOffTask(event: result.event)
+            observeReturn(event: result.event)
+            feed.observe(event: result.event, observation: observation)
+        }
         refreshProductData()
         if result.event.state == .uncertain || result.event.classificationSource == .metadataHeuristic {
             classifyAmbiguousObservation(observation, replacingEventID: result.event.id)
@@ -725,7 +598,7 @@ final class MenuAppState: ObservableObject {
                 )
                 var observation = ForegroundApplicationReader.current() ?? ObservationMetadata(appName: "Unknown", appBundleID: "unknown")
                 mergeBrowserMetadata(into: &observation)
-                let goal = currentGoal
+                let goal = activeGoalContext
                 foregroundStatus = "\(observation.appName) (\(observation.appBundleID), pid \(observation.processID))"
                 windowTitleStatus = observation.windowTitle ?? "(no AX title)"
                 lastInferencePayload = debugHTTPInferencePayload(
@@ -772,7 +645,7 @@ final class MenuAppState: ObservableObject {
                 let capture = try await screenCapture.captureAllDisplaysMontage(
                     configuration: ScreenCaptureConfiguration(maximumLongestSide: Int(montageMaximumSide))
                 )
-                let goal = currentGoal
+                let goal = activeGoalContext
                 let classification = try await requestLocalClassification(
                     imagePNGData: capture.montagePNGData,
                     observation: observation,
@@ -792,13 +665,21 @@ final class MenuAppState: ObservableObject {
                     recentClassifications: snapshot.activityEvents
                 )
                 result.event.id = replacingEventID
+                let intervening = observation.scheduleActive || manualMonitoringEnabled
+                if !intervening {
+                    result.episode = nil
+                    result.intervention = nil
+                }
                 activeEpisode = result.episode
                 updateClassificationState(from: result.event)
                 persist(result: result)
-                handleIntervention(result)
-                handleProductiveOffTask(event: result.event)
-                observeReturn(event: result.event)
-                feed.observe(event: result.event, observation: observation)
+                if intervening {
+                    handleIntervention(result)
+                    handleProductiveOffTask(event: result.event)
+                    observeReturn(event: result.event)
+                    feed.observe(event: result.event, observation: observation)
+                    feed.visionResult(classification, observation: observation)
+                }
                 inferenceStatus = "Automatic: \(classification.state.rawValue)"
                 refreshProductData()
             } catch {
@@ -1050,7 +931,7 @@ final class MenuAppState: ObservableObject {
             if let intervention = result.intervention {
                 try store?.save(intervention: intervention)
             }
-            eventCount = (try store?.fetchActivityEvents().count) ?? eventCount
+            eventCount = (try store?.countActivityEvents()) ?? eventCount
         } catch {
             monitoringStatus = "Persistence error"
         }
@@ -1170,10 +1051,10 @@ final class MenuAppState: ObservableObject {
     func sendOpenAIChat(messages: [[String: Any]], maxTokens: Int, timeout: TimeInterval = 120) async throws -> String {
         let trimmedBase = inferenceHTTPBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: "\(trimmedBase)/chat/completions") else {
-            throw DebugInferenceError.invalidURL(trimmedBase)
+            throw InferenceRequestError.invalidURL(trimmedBase)
         }
         guard LocalEndpointPolicy.allows(url) else {
-            throw DebugInferenceError.invalidURL("Only localhost/loopback inference endpoints are allowed.")
+            throw InferenceRequestError.invalidURL("Only localhost/loopback inference endpoints are allowed.")
         }
 
         let payload = openAIChatPayload(messages: messages, maxTokens: maxTokens)
@@ -1187,14 +1068,14 @@ final class MenuAppState: ObservableObject {
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let text = String(data: data, encoding: .utf8) ?? ""
-            throw DebugInferenceError.httpStatus(http.statusCode, text)
+            throw InferenceRequestError.httpStatus(http.statusCode, text)
         }
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let choices = object?["choices"] as? [[String: Any]],
               let first = choices.first,
               let message = first["message"] as? [String: Any],
               let content = message["content"] else {
-            throw DebugInferenceError.invalidResponse(String(data: data, encoding: .utf8) ?? "")
+            throw InferenceRequestError.invalidResponse(String(data: data, encoding: .utf8) ?? "")
         }
         if let text = content as? String {
             return text
@@ -1202,7 +1083,7 @@ final class MenuAppState: ObservableObject {
         if let parts = content as? [[String: Any]] {
             return parts.compactMap { $0["text"] as? String }.joined()
         }
-        throw DebugInferenceError.invalidResponse(String(describing: content))
+        throw InferenceRequestError.invalidResponse(String(describing: content))
     }
 
     private func classificationPrompt(
@@ -1250,7 +1131,7 @@ final class MenuAppState: ObservableObject {
     private func decodeClassification(fromModelContent content: String) throws -> ClassificationResult {
         let jsonText = try extractJSONObjectText(from: content)
         guard let data = jsonText.data(using: .utf8) else {
-            throw DebugInferenceError.invalidResponse(content)
+            throw InferenceRequestError.invalidResponse(content)
         }
         let decoder = JSONDecoder()
         let dto = try decoder.decode(DirectClassification.self, from: data)
@@ -1272,7 +1153,7 @@ final class MenuAppState: ObservableObject {
             return trimmed
         }
         guard let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start <= end else {
-            throw DebugInferenceError.invalidResponse(text)
+            throw InferenceRequestError.invalidResponse(text)
         }
         return String(trimmed[start...end])
     }

@@ -2,9 +2,18 @@
 
 BodyDouble is a virtual body double for macOS: it plans the day into work units, instantly closes feed sites (reddit, Hacker News, x.com) during the working day in any browser, shows a one-click way back to the work, gives breaks an ending, and keeps a 2D buddy, a Claude Code agent panel, and a private timelapse alongside you.
 
-The product is being re-aimed from v1 to v2. See `SPECIFICATION.md` (v2) for the design and `PLAN.md` for phase status. The v1 code below is the starting point.
+See `SPECIFICATION.md` (v2) for the design and `PLAN.md` for phase status (R0–R5 are built; manual end-to-end checks on the user's machine are still open).
 
-This repository currently contains the v1 local MVP:
+v2 adds, on top of the v1 foundation:
+
+- Daily planning (brain dump → Claude-proposed units → edit → commit), packed around Google Calendar events via EventKit, with unit events written back.
+- Day-state machine (`off`, `planning`, `unit`, `break`, `gap`, `paused`) driving all enforcement; unit calls, check-ins, extend/push/skip, full-screen break overlay with a WeChat/Messenger DM exception, pause with a reason, End day, and the ⌃⌥⌘B on-demand unit hotkey.
+- Instant feed blocking in Vivaldi (extension) and at the OS level for other browsers, a reminder card with a one-click way back, strikes, roasts and the blocker card.
+- A 2D buddy window with a speech bubble and a Claude Code agent panel fed by `scripts/claude-code-hook.sh`.
+- Per-unit timelapse recordings (screen plus optional camera PiP) with strike/return markers and a daily reel.
+- A v2 dashboard (units, time to return and its trend, strikes by site and hour, estimate accuracy), chat and summaries on the Claude API with confirm-gated proposals, title-keyword rules and a local-vision backstop.
+
+The v1 foundation it builds on:
 
 - Swift core logic for goals, schedules, rules, classification results, intervention policy, return verification, scoring, and migrations.
 - Buildable SwiftPM development menu-bar app and native-host products.
@@ -12,21 +21,20 @@ This repository currently contains the v1 local MVP:
 - SQLite-backed persistence using the specified migration schema.
 - ScreenCaptureKit in-memory screenshot montage capture.
 - UserNotifications request/delivery service.
-- Generic local inference runtime loader with OpenAI-compatible local VLM server support, MLX/Transformers VLM detection, and mock fallback.
+- Local inference runtime loader with OpenAI-compatible local VLM server support, MLX VLM detection, and mock fallback.
 - Local JSON development persistence with user-only file permissions.
 - Daily reporting aggregation, structured JSON/CSV export, and chat grounding tools.
 - Native Today/Week/Timeline/Goals/Chat windows, settings, recurring schedules, rule editing, correction controls, and persistent summaries.
 - Notification, non-blocking multi-display overlay, modal intervention, guarded app termination, and exact-tab closure surfaces.
 - Persistent grounded chat with confirmation-gated goal/rule proposals.
 - Launch-at-login controls for the signed development app bundle.
-- An experimental local SceneKit virtual-assistant viewer with built-in animation, converted Mixamo import statistics, and VRM 0.x/1.0 metadata preflight.
 - Explicit safety policies for application termination and exact-tab closure.
 - Unit tests for deterministic behavior.
 - Vivaldi Manifest V3 extension scaffold using Chromium Native Messaging.
 - Python local inference sidecar scaffold using Unix domain sockets and length-prefixed frames.
 - Documentation and setup scripts.
 
-The remaining credential/dependency/hardware work (Developer ID notarization, optional GRDB integration, installed-model Metal validation, and a direct VRM renderer) is tracked in `PLAN.md`.
+The remaining credential/dependency/hardware work (Developer ID notarization, optional GRDB integration, and installed-model Metal validation) is tracked in `PLAN.md`.
 
 ## Commands
 
@@ -77,8 +85,6 @@ export BODYDOUBLE_TEXT_MODEL=/path/to/local/text-model
 export BODYDOUBLE_ALLOW_MOCK_MODELS=1
 ```
 
-Transformers uses MPS automatically on supported Apple Silicon. CPU-only Transformers execution is intentionally disabled because multimodal latency can be tens of minutes; set `BODYDOUBLE_ALLOW_CPU_TRANSFORMERS=1` only for an explicit compatibility diagnostic.
-
 Use a local OpenAI-compatible VLM server, such as an MLX server on port 8080:
 
 ```sh
@@ -92,7 +98,6 @@ export BODYDOUBLE_OPENAI_MODEL=Qwen/Qwen3.5-4B
 Optional local backend dependencies:
 
 ```sh
-pip install -e 'inference[transformers-vlm]'
 pip install -e 'inference[mlx]'
 ```
 
@@ -106,8 +111,6 @@ scripts/setup-models.sh verify
 scripts/setup-models.sh benchmark
 scripts/setup-models.sh offline
 ```
-
-See `docs/virtual-assistant.md` for the current Mixamo conversion path and direct-VRM integration boundary.
 
 ## Privacy
 

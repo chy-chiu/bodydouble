@@ -12,12 +12,6 @@ mlx = [
   "mlx-vlm",
   "pillow"
 ]
-transformers-vlm = [
-  "pillow",
-  "torch",
-  "torchvision",
-  "transformers",
-]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

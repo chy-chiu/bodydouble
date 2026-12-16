@@ -28,6 +28,10 @@
 	<string>BodyDouble may communicate with local browser automation that you explicitly enable.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 BodyDouble.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>BodyDouble reads today's events to plan work units around them and writes the unit events it creates.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>BodyDouble can add a small camera picture-in-picture to your work-unit timelapse when you turn it on.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>BodyDouble captures the screen in memory to classify current activity locally.</string>
 	<key>NSAppTransportSecurity</key>

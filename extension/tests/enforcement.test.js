@@ -22,6 +22,8 @@ function state(overrides = {}) {
     protocol_version: 1,
     active: true,
     day_state: "unit",
+    mode: "block",
+    block_until: LATER,
     enforcement_until: LATER,
     feed_rules: [
       { id: "r1", pattern: "reddit.com", match_mode: "exact_or_subdomain", target: "domain" },
@@ -145,4 +147,85 @@ test("navigation_blocked message has the protocol shape", () => {
     incognito: false,
     trigger: "navigation"
   });
+});
+
+test("tab history returns the previously active tab in the same window", async () => {
+  const { TabHistory } = await import("../src/enforcement.js");
+  const history = new TabHistory();
+  history.activated(1, 10);
+  history.activated(1, 11);
+  history.activated(2, 20);
+  history.activated(1, 12); // the blocked tab
+  assert.deepEqual(history.candidates(1, 12), [11, 10]);
+  history.activated(1, 10);
+  assert.deepEqual(history.candidates(1, 12), [10, 11]);
+  history.removed(10);
+  assert.deepEqual(history.candidates(1, 12), [11]);
+  assert.deepEqual(history.candidates(2, 99), [20]);
+  const restored = TabHistory.from(JSON.parse(JSON.stringify(history)));
+  assert.deepEqual(restored.candidates(1, 12), [11]);
+});
+
+test("pickPreviousTab prefers history, then lastAccessed, then the opener", async () => {
+  const { pickPreviousTab } = await import("../src/enforcement.js");
+  const current = { id: 5, windowId: 1, openerTabId: 2 };
+  const tabs = [
+    { id: 1, windowId: 1, lastAccessed: 100 },
+    { id: 2, windowId: 1, lastAccessed: 300 },
+    { id: 3, windowId: 1, lastAccessed: 200 },
+    { id: 5, windowId: 1, lastAccessed: 400 },
+    { id: 9, windowId: 2, lastAccessed: 999 }
+  ];
+  assert.equal(pickPreviousTab([3, 1], tabs, current), 3);
+  assert.equal(pickPreviousTab([42], tabs, current), 2); // stale history falls back to lastAccessed
+  assert.equal(pickPreviousTab([], tabs.map(({ lastAccessed, ...t }) => t), current), 2); // opener
+  assert.equal(pickPreviousTab([], [{ id: 5, windowId: 1 }], current), null);
+});
+
+test("read later can be turned off by the app", async () => {
+  const { shouldSaveReadAfter } = await import("../src/enforcement.js");
+  const post = "https://www.reddit.com/r/swift/comments/abc/some_post/";
+  assert.equal(shouldSaveReadAfter(post, { save_read_after: false }), false);
+  assert.equal(shouldSaveReadAfter(post, {}), shouldSaveReadAfter(post, { save_read_after: true }));
+});
+
+test("blocked sites close outright only in block mode", async () => {
+  const { matchFeedRule, matchSiteRule, enforcementMode } = await import("../src/enforcement.js");
+  const now = Date.parse("2026-12-16T10:00:00Z");
+  const rules = [{ id: "1", pattern: "x.com", match_mode: "exact_or_subdomain", target: "domain", opens_per_hour: 3, minutes_per_day: 20 }];
+  const base = { active: true, enforcement_until: "2026-12-23T10:00:00Z", feed_rules: rules };
+  const session = { ...base, mode: "block", block_until: "2026-12-16T10:30:00Z" };
+  assert.equal(enforcementMode(session, now), "block");
+  assert.equal(matchFeedRule(session, "https://x.com/home", now)?.id, "1");
+  // The session block lapses on its own if the app stops updating it.
+  assert.equal(enforcementMode(session, now + 31 * 60 * 1000), "budget");
+  const budget = { ...base, mode: "budget" };
+  assert.equal(matchFeedRule(budget, "https://x.com/home", now), null);
+  assert.equal(matchSiteRule(budget, "https://x.com/home", now)?.id, "1");
+  assert.equal(matchSiteRule({ ...budget, active: false }, "https://x.com/home", now), null);
+});
+
+test("site budget counts opens per hour and minutes per day", async () => {
+  const { SiteBudget, REVISIT_MS } = await import("../src/enforcement.js");
+  const rule = { pattern: "x.com", opens_per_hour: 2, minutes_per_day: 1 };
+  let now = new Date(2026, 11, 16, 10, 0, 0).getTime();
+  const budget = SiteBudget.from({}, now);
+  assert.equal(budget.exhausted(rule, now, true), null);
+  budget.arrive(rule, now);
+  budget.arrive(rule, now + 5000); // same visit: not a new open
+  assert.equal(budget.opensLastHour(rule, now + 5000), 1);
+  now += REVISIT_MS + 10_000;
+  budget.arrive(rule, now);
+  assert.equal(budget.opensLastHour(rule, now), 2);
+  now += REVISIT_MS + 10_000;
+  assert.equal(budget.exhausted(rule, now, true), "2 opens in the last hour");
+  assert.equal(budget.exhausted(rule, now, false), null); // staying is fine until minutes run out
+  budget.spend(rule, 45_000, now);
+  budget.spend(rule, 10 * 60_000, now); // a long gap counts at most 90 s
+  assert.equal(budget.exhausted(rule, now), "1 min used today");
+  // An hour later the opens have aged out; the next day the minutes reset too.
+  const later = SiteBudget.from(budget.toJSON(), now + 3601_000);
+  assert.equal(later.opensLastHour(rule, now + 3601_000), 0);
+  const tomorrow = SiteBudget.from(budget.toJSON(), now + 24 * 3600_000);
+  assert.equal(tomorrow.secondsToday(rule), 0);
 });

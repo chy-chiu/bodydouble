@@ -11,7 +11,8 @@ let package = Package(
         .library(name: "BodyDoubleCore", targets: ["BodyDoubleCore"]),
         .executable(name: "bodydouble-sim", targets: ["BodyDoubleSim"]),
         .executable(name: "bodydouble-menu-app", targets: ["BodyDoubleMenuApp"]),
-        .executable(name: "bodydouble-native-host", targets: ["BodyDoubleNativeHost"])
+        .executable(name: "bodydouble-native-host", targets: ["BodyDoubleNativeHost"]),
+        .executable(name: "bodydouble-mcp", targets: ["BodyDoubleMCP"])
     ],
     targets: [
         .target(name: "BodyDoubleCore"),
@@ -25,6 +26,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "BodyDoubleNativeHost",
+            dependencies: ["BodyDoubleCore"]
+        ),
+        .executableTarget(
+            name: "BodyDoubleMCP",
             dependencies: ["BodyDoubleCore"]
         ),
         .testTarget(

@@ -55,6 +55,17 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         try await center.add(request)
     }
 
+    /// A plain notification (unit calls, check-ins). Silently skipped when not authorized.
+    public func deliver(identifier: String, title: String, body: String) async {
+        let status = await authorizationStatus()
+        guard status == .authorized || status == .provisional else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+    }
+
     public func deliverTestNotification() async throws {
         if await authorizationStatus() == .notDetermined {
             _ = try await requestAuthorization()
