@@ -561,6 +561,9 @@ struct SettingsWindowView: View {
                 }
             }.padding().tabItem { Label("Rules", systemImage: "list.bullet.rectangle") }
 
+            BlocklistSettingsView(state: state, feed: state.feed)
+                .tabItem { Label("Blocklist", systemImage: "hand.raised.slash") }
+
             Form {
                 Section("Coaching prompt") {
                     TextField("Local assistant style", text: $state.coachingPrompt, axis: .vertical).lineLimit(5...12)
@@ -814,6 +817,7 @@ extension MenuAppState {
             )
             weeklySummary = try weekMetrics.flatMap { try store.fetchWeeklySummary(weekStartDate: $0.weekStartDate) }
             loadChat()
+            feed.pushEnforcementState()
         } catch {
             productError = "Could not refresh local data: \(error)"
         }
@@ -894,6 +898,7 @@ extension MenuAppState {
         try? store?.saveSetting(key: "monitoring_paused", value: monitoringPaused)
         if monitoringPaused { finishEpisode(outcome: .tookBreak) }
         else { promptForGoalIfNeeded() }
+        feed.pushEnforcementState()
     }
 
     func correct(event: ActivityEvent, state: ActivityState, category: ActivityCategory, note: String) {
@@ -1287,6 +1292,8 @@ extension MenuAppState {
             attemptAppTermination(event: event, interventionID: intervention.id)
         case .tabClosure:
             attemptTabClosure(event: event, interventionID: intervention.id)
+        case .blockCard, .blockerCard:
+            break // Feed cards are presented by the reminder card controller, never by the ladder.
         }
     }
 

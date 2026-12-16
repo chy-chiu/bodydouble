@@ -5,6 +5,136 @@ public enum NativeMessageType: String, Codable, Sendable {
     case closeTab = "close_tab"
     case closeTabResult = "close_tab_result"
     case nativeHostStatus = "native_host_status"
+    case hello
+    case enforcementState = "enforcement_state"
+    case navigationBlocked = "navigation_blocked"
+    case activateTab = "activate_tab"
+    case activateTabResult = "activate_tab_result"
+
+    /// Messages the extension may send to the app through the native host.
+    public var isExtensionToApp: Bool {
+        switch self {
+        case .activeTabChanged, .closeTabResult, .hello, .navigationBlocked, .activateTabResult: true
+        case .closeTab, .nativeHostStatus, .enforcementState, .activateTab: false
+        }
+    }
+
+    /// Messages the app may send to the extension through the native host.
+    public var isAppToExtension: Bool {
+        switch self {
+        case .closeTab, .enforcementState, .activateTab: true
+        default: false
+        }
+    }
+}
+
+public struct HelloMessage: Codable, Equatable, Sendable {
+    public var type: String
+    public var protocolVersion: Int
+    public var extensionVersion: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case protocolVersion = "protocol_version"
+        case extensionVersion = "extension_version"
+    }
+}
+
+public enum NavigationBlockTrigger: String, Codable, Sendable {
+    /// The user navigated to a feed while enforcement was active.
+    case navigation
+    /// The tab was already open when enforcement turned on.
+    case sweep
+    /// A read-after item saved while the app was unreachable; not a strike.
+    case sync
+}
+
+public struct NavigationBlockedMessage: Codable, Equatable, Sendable {
+    public var type: String
+    public var protocolVersion: Int
+    public var timestamp: Date
+    public var tabID: Int
+    public var windowID: Int?
+    public var url: String
+    public var domain: String
+    public var title: String?
+    public var ruleID: String?
+    public var savedToReadAfter: Bool
+    public var incognito: Bool
+    public var trigger: NavigationBlockTrigger?
+
+    public init(
+        timestamp: Date,
+        tabID: Int,
+        windowID: Int? = nil,
+        url: String,
+        domain: String,
+        title: String? = nil,
+        ruleID: String? = nil,
+        savedToReadAfter: Bool,
+        incognito: Bool = false,
+        trigger: NavigationBlockTrigger? = .navigation
+    ) {
+        self.type = NativeMessageType.navigationBlocked.rawValue
+        self.protocolVersion = 1
+        self.timestamp = timestamp
+        self.tabID = tabID
+        self.windowID = windowID
+        self.url = url
+        self.domain = domain
+        self.title = title
+        self.ruleID = ruleID
+        self.savedToReadAfter = savedToReadAfter
+        self.incognito = incognito
+        self.trigger = trigger
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, timestamp, url, domain, title, incognito, trigger
+        case protocolVersion = "protocol_version"
+        case tabID = "tab_id"
+        case windowID = "window_id"
+        case ruleID = "rule_id"
+        case savedToReadAfter = "saved_to_read_after"
+    }
+}
+
+public struct ActivateTabCommand: Codable, Equatable, Sendable {
+    public var type: String
+    public var protocolVersion: Int
+    public var commandID: String
+    public var tabID: Int
+    public var windowID: Int?
+
+    public init(commandID: String = UUID().uuidString, tabID: Int, windowID: Int?) {
+        self.type = NativeMessageType.activateTab.rawValue
+        self.protocolVersion = 1
+        self.commandID = commandID
+        self.tabID = tabID
+        self.windowID = windowID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case protocolVersion = "protocol_version"
+        case commandID = "command_id"
+        case tabID = "tab_id"
+        case windowID = "window_id"
+    }
+}
+
+public struct ActivateTabResultMessage: Codable, Equatable, Sendable {
+    public var type: String
+    public var protocolVersion: Int
+    public var commandID: String
+    public var success: Bool
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type, success, error
+        case protocolVersion = "protocol_version"
+        case commandID = "command_id"
+    }
 }
 
 public struct ActiveTabChangedMessage: Codable, Equatable, Sendable {
@@ -117,6 +247,6 @@ public enum NativeMessagingCodec {
 
     public static func isExtensionOutboundMessage(_ payload: Data) -> Bool {
         guard let type = try? messageType(from: payload) else { return false }
-        return type == .closeTab
+        return type.isAppToExtension
     }
 }

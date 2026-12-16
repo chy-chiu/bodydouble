@@ -8,6 +8,8 @@ public enum InterventionSurface: String, Codable, Sendable {
     case appTermination = "app_termination"
     case tabClosure = "tab_closure"
     case gentleNotification = "gentle_notification"
+    case blockCard = "block_card"
+    case blockerCard = "blocker_card"
 }
 
 public struct InterventionAction: Codable, Equatable, Sendable {

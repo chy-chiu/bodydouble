@@ -1,13 +1,21 @@
 {
   "manifest_version": 3,
   "name": "BodyDouble Vivaldi Bridge",
-  "version": "0.1.0",
-  "description": "Sends active Vivaldi tab metadata to the local BodyDouble app via Chromium Native Messaging.",
-  "permissions": ["tabs", "nativeMessaging"],
-  "host_permissions": ["<all_urls>"],
+  "version": "0.2.0",
+  "description": "BodyDouble: closes feed sites during work units and reports the active tab to the local app.",
+  "permissions": [
+    "tabs",
+    "nativeMessaging",
+    "webNavigation",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
-  "minimum_chrome_version": "116"
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAum562MiCwogHV85G8kL2wkSFRDtrku7nGwB/o1HhXtCCe+09DD6/jBd5bf86upPW5Kshg5OEosCYSs33Sl/5Zw85TnE+gzrDrq8CQmFquXG6TUqyR0FSgASQg4FN9yczCdWHe+FzolIuL7zU4T3Yd1rbgXkjBXk5aA91+bIdwB1iBV4AtdwnQgqWSDPm7h2f1im98FRivcfonpRyRsXzScgdbKB5DaMUK5OFOj1YT1YoWDDAjyLfNBiQP8WDaGiFEXOxkhfON6CJin5/zJtoC/yL7zNRsgPR2/Yj4ScG4XcXmIHGzfGs17nDvl/EMpbZWvlzgVPzla2oRJHUv2+pzwIDAQAB"
 }

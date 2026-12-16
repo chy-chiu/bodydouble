@@ -119,8 +119,8 @@ public final class SQLiteStore: @unchecked Sendable {
             try execute(
                 """
                 INSERT OR REPLACE INTO rules
-                (id, type, pattern, match_mode, category, enabled, auto_close, allow_forced_termination, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, type, pattern, match_mode, category, enabled, auto_close, allow_forced_termination, created_at, instant_block)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     rule.id.uuidString,
@@ -131,7 +131,8 @@ public final class SQLiteStore: @unchecked Sendable {
                     rule.enabled ? 1 : 0,
                     rule.autoClose ? 1 : 0,
                     rule.allowForcedTermination ? 1 : 0,
-                    iso8601.string(from: rule.createdAt)
+                    iso8601.string(from: rule.createdAt),
+                    rule.instantBlock ? 1 : 0
                 ]
             )
         }
@@ -141,7 +142,7 @@ public final class SQLiteStore: @unchecked Sendable {
         try queue.sync {
             let rows = try query(
                 """
-                SELECT id, type, pattern, match_mode, category, enabled, auto_close, allow_forced_termination, created_at
+                SELECT id, type, pattern, match_mode, category, enabled, auto_close, allow_forced_termination, created_at, instant_block
                 FROM rules
                 ORDER BY created_at
                 """
@@ -162,6 +163,7 @@ public final class SQLiteStore: @unchecked Sendable {
                     enabled: (Int(row[5] ?? "0") ?? 0) != 0,
                     autoClose: (Int(row[6] ?? "0") ?? 0) != 0,
                     allowForcedTermination: (Int(row[7] ?? "0") ?? 0) != 0,
+                    instantBlock: (Int(row[9] ?? "0") ?? 0) != 0,
                     createdAt: iso8601.date(from: row[8] ?? "") ?? Date(timeIntervalSince1970: 0)
                 )
             }
@@ -179,6 +181,9 @@ public final class SQLiteStore: @unchecked Sendable {
             try execute("BEGIN IMMEDIATE TRANSACTION")
             do {
                 for table in [
+                    "blocker_responses",
+                    "strikes",
+                    "read_after",
                     "return_observations",
                     "interventions",
                     "classification_corrections",
@@ -364,8 +369,9 @@ public final class SQLiteStore: @unchecked Sendable {
             try execute(
                 """
                 INSERT OR REPLACE INTO interventions
-                (id, episode_id, created_at, stage, surface, title, message, suggested_next_action, model_id, delivery_success, user_action)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, episode_id, created_at, stage, surface, title, message, suggested_next_action, model_id, delivery_success, user_action,
+                 unit_id, strike_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     intervention.id.uuidString,
@@ -378,7 +384,9 @@ public final class SQLiteStore: @unchecked Sendable {
                     intervention.suggestedNextAction as Any,
                     intervention.modelID as Any,
                     intervention.deliverySuccess ? 1 : 0,
-                    intervention.userAction as Any
+                    intervention.userAction as Any,
+                    intervention.unitID?.uuidString as Any,
+                    intervention.strikeID?.uuidString as Any
                 ]
             )
         }
@@ -472,7 +480,7 @@ public final class SQLiteStore: @unchecked Sendable {
             let rows = try query(
                 """
                 SELECT id, episode_id, created_at, stage, surface, title, message, suggested_next_action,
-                       model_id, delivery_success, user_action
+                       model_id, delivery_success, user_action, unit_id, strike_id
                 FROM interventions
                 ORDER BY created_at
                 """
@@ -492,7 +500,9 @@ public final class SQLiteStore: @unchecked Sendable {
                     message: InterventionMessage(title: row[5] ?? "", message: row[6] ?? "", suggestedNextAction: row[7] ?? nil),
                     modelID: row[8] ?? nil,
                     deliverySuccess: (Int(row[9] ?? "0") ?? 0) != 0,
-                    userAction: row[10] ?? nil
+                    userAction: row[10] ?? nil,
+                    unitID: row[11].flatMap(UUID.init(uuidString:)),
+                    strikeID: row[12].flatMap(UUID.init(uuidString:))
                 )
                 intervention.surface = surface
                 return intervention
@@ -935,6 +945,186 @@ public final class SQLiteStore: @unchecked Sendable {
     private var errorMessage: String {
         guard let db else { return "database closed" }
         return String(cString: sqlite3_errmsg(db))
+    }
+}
+
+// MARK: - v2 feed blocking (spec §15)
+
+extension SQLiteStore {
+    /// Inserts the default feed rules once. A user who later deletes one does not get it back.
+    @discardableResult
+    public func seedDefaultFeedRulesIfNeeded(now: Date = Date()) throws -> Bool {
+        if (try fetchSetting(key: "feed_rules_seeded", as: Bool.self)) == true { return false }
+        let existing = try fetchRules()
+        for rule in FeedBlockingDefaults.feedRules(createdAt: now)
+        where !existing.contains(where: { $0.pattern.lowercased() == rule.pattern && $0.type == rule.type }) {
+            try save(rule: rule)
+        }
+        try saveSetting(key: "feed_rules_seeded", value: true)
+        return true
+    }
+
+    public func save(strike: Strike) throws {
+        _ = try queue.sync {
+            try execute(
+                """
+                INSERT OR REPLACE INTO strikes
+                (id, unit_id, at, source, target, rule_id, strike_number, card_shown_at, returned_at, time_to_return_seconds, outcome)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    strike.id.uuidString,
+                    strike.unitID.uuidString,
+                    iso8601.string(from: strike.at),
+                    strike.source.rawValue,
+                    strike.target,
+                    strike.ruleID?.uuidString as Any,
+                    strike.strikeNumber,
+                    strike.cardShownAt.map(iso8601.string) as Any,
+                    strike.returnedAt.map(iso8601.string) as Any,
+                    strike.timeToReturnSeconds as Any,
+                    strike.outcome?.rawValue as Any
+                ]
+            )
+        }
+    }
+
+    public func fetchStrikes(since: Date? = nil) throws -> [Strike] {
+        try queue.sync {
+            let rows = try query(
+                """
+                SELECT id, unit_id, at, source, target, rule_id, strike_number, card_shown_at, returned_at,
+                       time_to_return_seconds, outcome
+                FROM strikes
+                WHERE at >= ?
+                ORDER BY at
+                """,
+                [iso8601.string(from: since ?? Date(timeIntervalSince1970: 0))]
+            )
+            return try rows.map { row in
+                guard let id = UUID(uuidString: row[0] ?? ""),
+                      let unitID = UUID(uuidString: row[1] ?? ""),
+                      let at = iso8601.date(from: row[2] ?? ""),
+                      let source = StrikeSource(rawValue: row[3] ?? "") else {
+                    throw SQLiteStoreError.decodeFailed("Invalid strike row.")
+                }
+                return Strike(
+                    id: id,
+                    unitID: unitID,
+                    at: at,
+                    source: source,
+                    target: row[4] ?? "",
+                    ruleID: row[5].flatMap(UUID.init(uuidString:)),
+                    strikeNumber: Int(row[6] ?? "1") ?? 1,
+                    cardShownAt: row[7].flatMap { iso8601.date(from: $0) },
+                    returnedAt: row[8].flatMap { iso8601.date(from: $0) },
+                    timeToReturnSeconds: row[9].flatMap(Double.init),
+                    outcome: row[10].flatMap(StrikeOutcome.init(rawValue:))
+                )
+            }
+        }
+    }
+
+    public func save(blockerResponse response: BlockerResponse) throws {
+        _ = try queue.sync {
+            try execute(
+                """
+                INSERT OR REPLACE INTO blocker_responses
+                (id, strike_id, created_at, chip, text, next_step, encouragement, proposed_goal_rewrite, accepted, model_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    response.id.uuidString,
+                    response.strikeID.uuidString,
+                    iso8601.string(from: response.createdAt),
+                    response.chip?.rawValue as Any,
+                    response.text as Any,
+                    response.nextStep,
+                    response.encouragement,
+                    response.proposedGoalRewrite as Any,
+                    response.accepted as Any,
+                    response.modelID as Any
+                ]
+            )
+        }
+    }
+
+    public func fetchBlockerResponses() throws -> [BlockerResponse] {
+        try queue.sync {
+            let rows = try query(
+                """
+                SELECT id, strike_id, created_at, chip, text, next_step, encouragement, proposed_goal_rewrite, accepted, model_id
+                FROM blocker_responses ORDER BY created_at
+                """
+            )
+            return try rows.map { row in
+                guard let id = UUID(uuidString: row[0] ?? ""),
+                      let strikeID = UUID(uuidString: row[1] ?? "") else {
+                    throw SQLiteStoreError.decodeFailed("Invalid blocker response row.")
+                }
+                return BlockerResponse(
+                    id: id,
+                    strikeID: strikeID,
+                    createdAt: iso8601.date(from: row[2] ?? "") ?? Date(timeIntervalSince1970: 0),
+                    chip: row[3].flatMap(BlockerChip.init(rawValue:)),
+                    text: row[4] ?? nil,
+                    nextStep: row[5] ?? "",
+                    encouragement: row[6] ?? "",
+                    proposedGoalRewrite: row[7] ?? nil,
+                    accepted: row[8].flatMap(Int.init).map { $0 != 0 },
+                    modelID: row[9] ?? nil
+                )
+            }
+        }
+    }
+
+    /// Saves a read-after URL once; a repeat save keeps the original entry.
+    public func save(readAfter item: ReadAfterItem) throws {
+        _ = try queue.sync {
+            try execute(
+                """
+                INSERT OR IGNORE INTO read_after (id, url, title, domain, saved_at, opened_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    item.id.uuidString,
+                    item.url,
+                    item.title as Any,
+                    item.domain,
+                    iso8601.string(from: item.savedAt),
+                    item.openedAt.map(iso8601.string) as Any
+                ]
+            )
+        }
+    }
+
+    public func markReadAfterOpened(id: UUID, at date: Date = Date()) throws {
+        _ = try queue.sync {
+            try execute("UPDATE read_after SET opened_at = ? WHERE id = ?", [iso8601.string(from: date), id.uuidString])
+        }
+    }
+
+    public func fetchReadAfter(includeOpened: Bool = false) throws -> [ReadAfterItem] {
+        try queue.sync {
+            let rows = try query(
+                """
+                SELECT id, url, title, domain, saved_at, opened_at FROM read_after
+                \(includeOpened ? "" : "WHERE opened_at IS NULL")
+                ORDER BY saved_at DESC
+                """
+            )
+            return rows.compactMap { row in
+                guard let id = UUID(uuidString: row[0] ?? ""), let url = row[1] else { return nil }
+                return ReadAfterItem(
+                    id: id,
+                    url: url,
+                    title: row[2] ?? nil,
+                    domain: row[3] ?? "",
+                    savedAt: iso8601.date(from: row[4] ?? "") ?? Date(timeIntervalSince1970: 0),
+                    openedAt: row[5].flatMap { iso8601.date(from: $0) }
+                )
+            }
+        }
     }
 }
 

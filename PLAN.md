@@ -1,202 +1,120 @@
 # BodyDouble Implementation Plan
 
-This file is the project ledger for Codex work. It tracks what has been read, what has been built, and what remains, so future sessions can resume without rediscovering the whole specification.
+This file is the project ledger for coding-agent work. It tracks what is built, what is next, and what is deliberately deferred, so future sessions can resume without rediscovering the specification.
 
 ## Project Identity
 
-- Product name: BodyDouble.
-- Former/alternative name in the specification: Lifecoach. Use BodyDouble in source, docs, UI text, bundle identifiers, and package names.
-- Platform target: macOS on Apple Silicon.
-- Runtime principle: local-only processing, no telemetry, no cloud inference.
+- Product: BodyDouble, a virtual body double for one user with ADHD.
+- Platform: macOS on Apple Silicon.
+- Spec: `SPECIFICATION.md` (v2, rewritten 2026-12-16). v1 spec and code are in the baseline commit `df0ed3a`.
+- Text AI: Claude API (`claude-opus-5-5` by default, configurable per feature). Vision AI: local model only.
+- Browser: Vivaldi via extension; every other browser is enforced at the OS level.
 
-## Specification Read Status
+## Status Summary
 
-- [x] Read every line of `SPECIFICATION.md` lines 1-1716 on 2026-07-18.
-- [x] Confirmed repository started as a greenfield project containing only `SPECIFICATION.md`.
+v1 (built by an earlier agent against the v1 spec) delivered a working foundation: rule engine, Vivaldi native-messaging bridge and extension scaffold, SQLite store with migrations, notification/overlay/modal surfaces, guarded app termination and exact-tab closure, return verification, Today/Week/Timeline/Goals/Chat windows, grounded chat, local VLM sidecar, and tests (63 Swift, extension, 19 Python, all passing at the baseline).
 
-## Current Implementation Slice
-
-- [x] Repository skeleton matching the requested top-level structure.
-- [x] Swift package for deterministic core logic.
-- [x] Buildable SwiftPM development menu-bar app target.
-- [x] Maintained Xcode app project referencing the authoritative SwiftPM source directories.
-- [x] Committed production Info.plist, entitlement set, Hardened Runtime setting, and shared archive scheme.
-- [x] Buildable SwiftPM native-host target.
-- [x] Core domain models for goals, schedules, observations, rules, classifications, episodes, interventions, scoring, and return verification.
-- [x] Deterministic rule engine with protected, allowlist, blacklist, keyword, regex, and heuristic precedence.
-- [x] Intervention policy that prevents model output from controlling closure or termination.
-- [x] Explicit app-termination and exact-tab-closure safety policies.
-- [x] Return-to-task verifier for 12 of 15 one-minute intervals.
-- [x] Productivity score calculator with bounded adjustment.
-- [x] Versioned SQL migration definitions matching the minimum table list.
-- [x] SQLite-backed development store using the specified schema and migrations.
-- [x] Local JSON development store with user-only file permissions.
-- [x] Daily dashboard metric aggregation and JSON/CSV structured export.
-- [x] Native Today, Week, Timeline, Goals, and Chat product window.
-- [x] Settings UI for monitoring, recurring schedules, rules, coaching, local model diagnostics, privacy, and launch at login.
-- [x] Persistent chat sessions/messages with grounded local reads and confirmation-gated goal/rule proposals.
-- [x] Classification correction persistence and UI preserving original values.
-- [x] Multi-display non-blocking overlay, modal choices, guarded real app termination, and exact-tab closure wiring.
-- [x] Daily/weekly summary persistence with local-model generation and deterministic offline fallback.
-- [x] Experimental SceneKit virtual assistant with built-in animation and converted Mixamo model import.
-- [x] Local VRM 0.x/1.0 GLB metadata preflight with humanoid, expression, and spring-bone capability reporting.
-- [x] Ten-second metadata sampling and independent 30-second heartbeats.
-- [x] Model-confidence confirmation policy, invalid-JSON correction retry, and recent-classification prompt context.
-- [x] Personalized local intervention generation with immediate deterministic fallback and bounded latency.
-- [x] Five-minute productive-off-task goal check and configurable long episode timeout.
-- [x] Durable return observations, verified-return metadata, subsequent-focus tracking, and relaunch restoration.
-- [x] Reopen-at-highest-stage behavior plus persisted app/tab closure delivery outcomes.
-- [x] Grounded local-model chat responses with deterministic confirmation-gated writes.
-- [x] Transactional, double-confirmed deletion of all local user data.
-- [x] Explicit model candidate registry, record/verify/benchmark/offline setup lifecycle.
-- [x] Local chat grounding tools and confirmation-required write proposals.
-- [x] macOS permission, foreground app, and idle-state adapter interfaces.
-- [x] Vivaldi Manifest V3 extension skeleton with native messaging and exact-tab close handling.
-- [x] App-side Unix socket bridge service for Vivaldi metadata and queued close-tab commands.
-- [x] Native-host relay from Chromium Native Messaging stdio to the app Unix socket.
-- [x] Development menu app starts the bridge, samples foreground app metadata, writes heartbeats, and persists events.
-- [x] ScreenCaptureKit in-memory all-display screenshot montage service.
-- [x] UserNotifications authorization and intervention delivery service.
-- [x] Development menu controls for screenshot capture and test notifications.
-- [x] Development menu controls for Accessibility and Screen Recording permissions.
-- [x] MLX-aware Python runtime loader with model-missing/degraded health and mock fallback.
-- [x] Generic local inference runtime selection with optional Transformers VLM backend.
-- [x] OpenAI-compatible local VLM server backend for MLX-style `/v1/chat/completions` servers.
-- [x] Swift inference sidecar client for health, screenshot classification, and intervention generation.
-- [x] Development menu controls for inference health and screen classification.
-- [x] Python inference sidecar skeleton with Unix socket length-prefixed JSON protocol and deterministic fallback responses.
-- [x] Setup and privacy documentation.
-- [x] Unit tests for the deterministic core.
+v2 re-aims the product at the user's actual derail pattern (hard moment → "short break" → reddit/HN/X cycling). See SPECIFICATION.md §1.
 
 ## Phase Tracker
 
-### Phase 1: Skeleton and Persistence
+### R0: Baseline
 
-- [x] Create repository structure.
-- [x] Add Swift package.
-- [x] Add database migration definitions.
-- [x] Add SQLite-backed store using local SQLite.
-- [x] Add local JSON development store.
-- [x] Add schedule and goal models.
-- [x] Add heartbeat gap inference.
-- [x] Buildable native menu-bar development target.
-- [x] Ad-hoc signed development `.app` bundle.
-- [x] Maintained Xcode project and committed signing/entitlement configuration.
-- [ ] Developer ID signing, notarization, and stapling with a real Apple developer team identity.
-- [x] Native app development target writes to SQLite.
-- [ ] GRDB integration in the native app target once dependency fetching is available.
-- [x] Launch-at-login integration.
-- [x] Permission status adapter.
-- [x] Development permission status UI.
+- [x] Commit the existing v1 code as a baseline.
+- [x] Rewrite SPECIFICATION.md and PLAN.md for v2.
+- [x] Build, tests and native host install verified (2026-12-16): 84 Swift, 10 extension, 19 Python tests pass; `scripts/install-native-host.sh` (no arguments) builds the host, copies it to `~/Library/Application Support/BodyDouble/bin/` and registers it for the fixed extension ID `hgfinjkihkbkeeajdnjcakhbmbcfcjme` (the manifest carries a `key`). A test drives the real host binary through a hello/enforcement_state/navigation_blocked round trip.
+- [ ] User check: load `extension/` unpacked in Vivaldi (allow in Private), run `.build/dev-app/BodyDouble.app`, and confirm Settings → Blocklist shows "Extension 0.2.0 connected".
 
-### Phase 2: Metadata Monitoring and Rules
+### R1: Feed blocking and the reminder card (highest priority)
 
-- [x] Foreground observation data model.
-- [x] Foreground app and idle adapter interfaces.
-- [x] Deterministic rule engine.
-- [x] Protected context behavior.
-- [x] Idle classification path.
-- [x] Tests for precedence and matching.
-- [x] NSWorkspace foreground observer.
-- [x] Accessibility-backed window-title observer.
-- [x] Development persistent timeline writer using `LocalJSONStore`.
-- [x] SQLite-backed persistent timeline writer.
-- [ ] GRDB wrapper around SQLite store once dependency fetching is available.
+Usable on its own before planning exists: treat "monitoring on with a goal" as `unit` state until R2 lands.
 
-### Phase 3: Vivaldi Extension
+- [x] `instant_block` rule flag, migration `002_feed_blocking`, default feed rules seeded once (reddit, HN, x.com, twitter.com), Settings → Blocklist page (enable/disable, add, delete, attempts per rule over 7 days).
+- [x] Extension: cache enforcement state in `chrome.storage.local`; close matching tabs on `webNavigation.onBeforeNavigate`, `tabs.onUpdated` URL changes and `onHistoryStateUpdated` (SPA); sweep open tabs when enforcement starts or rules change; `enforcement_until` expiry.
+- [x] Extension: listing-vs-item URL classification and read-after saving (kept locally too, synced on reconnect with trigger `sync`); `navigation_blocked`, `hello`, `activate_tab` messages; `webNavigation` and `storage` permissions.
+- [x] App: `enforcement_state` sent on `hello` and whenever it changes (pause, goal, rules, schedule, break).
+- [x] App: event-driven app activation observer; off-limits browser policy (hide first, normal-terminate after; editable list). Per-unit `allowed_apps` is wired as a parameter but has no UI until R2 units exist.
+- [x] App: track last on-task context (`WorkContextTracker`, persisted in settings).
+- [x] Reminder card panel (non-activating floating panel, shown synchronously with template or pre-generated text) with "Back to it" (activate app, AX-raise window by title, Vivaldi `activate_tab`), Escape = dismissed.
+- [x] Strikes table, per-unit strike counter, blocker card from strike 3 with chips and one-line input; goal rewrite only on "Use this goal"; "Tired" offers a 10-minute break.
+- [x] Claude API client in Swift (URLSession, `output_config.format` JSON schema, effort per feature, `fallbacks: "default"` refusal fallback, stop_reason checks, Keychain/env API key) plus roasts: 3 pre-generated per unit, specific roast swapped in when a template was shown, 24-template fallback bank, last 20 lines avoided.
+- [x] Time-to-return recording per strike.
+- [x] Tests: extension rule matching, listing patterns, caching/expiry, sweep, read-after; Swift day state, enforcement state, browser policy, strikes, time to return, return detection, migration upgrade from v1, bridge, Claude client (mock transport), roasts and blocker fallbacks.
+- [ ] Suggest new feed domains seen during drift cycling (§7.1, last sentence).
+- [ ] Manual end-to-end check of the R1 loop in Vivaldi and Safari on the user's machine.
 
-- [x] Manifest V3 extension scaffold.
-- [x] Active tab metadata message shape.
-- [x] Close-tab command handling with expected-domain validation.
-- [x] Native messaging host manifest template.
-- [x] Buildable native host executable skeleton.
-- [x] Native host Unix-socket relay for extension-originated messages and queued app responses.
-- [x] Long-lived native-host command polling for immediate app-initiated commands.
-- [x] Installer validation for the local Vivaldi manifest, origin, and host executable.
+R1 implementation notes (decisions future sessions should keep or revisit in R2):
 
-### Phase 4: Intervention State Machine
+- **Pseudo-unit.** Until `work_units` exist, the unit id is today's goal id. Strikes reset when the goal changes, after a "Tired" break, or one hour after the pseudo-unit started (`StrikePolicy.pseudoUnitLength`). R2 replaces this with real unit start times.
+- **Where you left off without on-task data.** `on_task` needs allowlist rules or the vision model. `WorkContextTracker` therefore also keeps the last neutral (`uncertain`/`productive_off_task`) context and uses it when there is no recent on-task one. A return is an `on_task` observation or a non-distracted observation back in that same context.
+- **Card interventions.** `interventions` was rebuilt in migration 002 without the `distraction_episodes` foreign key, so card rows use the strike id as `episode_id` and also carry `unit_id` and `strike_id`.
+- **Feed rules stay out of the v1 ladder.** `MonitoringEngine` records an instant-block match as a distracted event but opens no episode and takes no action. If the extension has not contacted the app for 30 s, the app closes a feed tab itself via `close_tab` as a backup.
+- **"Tired" break.** Uses the `break` day state for 10 minutes (feeds and other browsers stay blocked, `messenger.com` allowed, no strikes). The full-screen break overlay is R2.
 
-- [x] Escalation schedule logic for hard and general distractions.
-- [x] Auto-close/terminate eligibility checks require explicit rule matches.
-- [x] System, terminal, IDE, document-editor, and self-termination guardrails.
-- [x] Exact browser-tab closure guardrails.
-- [x] Reopening/highest-stage data model support.
-- [x] macOS notification delivery service.
-- [x] Overlay window.
-- [x] Modal intervention UI.
-- [x] Real application termination adapter.
-- [x] Real Vivaldi tab close adapter.
-- [x] Successful closures remain unresolved for return verification; reopening resumes the highest reached safe stage.
+### R2: Planning, units, breaks, calendar
 
-### Phase 5: Screenshot Capture and Inference
+- [ ] `daily_plans`, `work_units`, `breaks`, `pauses`, `day_state_log` migrations and models.
+- [ ] Day-state machine (`off`, `planning`, `unit`, `break`, `gap`, `paused`) driving all enforcement.
+- [ ] First-unlock-of-day trigger; planning window with 5-minute timer, brain dump, model proposal, editing, daily cap.
+- [ ] Plan packing around EventKit calendar events; write and update unit events to the selected (Google-synced) calendar.
+- [ ] Unit lifecycle: call, push, skip with reason, auto-start, end check-in, extend ×2, missed/skip re-flow.
+- [ ] Break overlay with countdown, DM exception (WeChat, Messenger), return call.
+- [ ] Pause (reason, max 30 min) and End day.
+- [ ] On-demand unit hotkey.
+- [ ] Estimate calibration (per-kind multiplier).
+- [ ] Re-plan rest of day with confirmation.
+- [ ] Classification and roasts use the active unit goal.
+- [ ] Shortened-duration developer mode for end-to-end testing.
 
-- [x] Inference protocol skeleton.
-- [x] Strict JSON schema files.
-- [x] Mock local model interfaces.
-- [x] ScreenCaptureKit all-display in-memory montage implementation.
-- [x] MLX runtime detection and health integration.
-- [x] Transformers VLM runtime detection and local model-path integration.
-- [x] Local OpenAI-compatible VLM server integration for screenshot classification and intervention text.
-- [x] Swift app-to-sidecar screenshot classification client.
-- [x] Rate-limited automatic local VLM classification for ambiguous observations, with protected-context capture avoidance.
-- [x] Stale screenshot-inference suppression when the app/tab changes or the result ages out.
-- [x] Concrete MLX-VLM in-memory screenshot classification invocation (installed-model validation still required).
-- [x] Validate concrete Transformers processor/model loading and generation entry point against cached local Qwen3.5-4B weights.
-- [ ] Complete accelerated Transformers VLM generation/schema benchmark on a host where PyTorch MPS is available.
-- [x] Concrete MLX text generation/chat invocation.
-- [x] Explicit model setup workflow and runtime benchmark.
+### R3: 2D buddy and agent panel
 
-### Phase 6: Personalized Messaging and Chat
+- [ ] Always-on-top 2D buddy window with states (working, watching, noticed, cheering, break, calling, sleeping) and speech bubble.
+- [ ] Route unit calls, nudges, and short roasts through the bubble; optional TTS for calls.
+- [ ] `scripts/claude-code-hook.sh` and setup docs for Claude Code hooks; socket message type for agent events; fallback `agents.jsonl`.
+- [ ] Agent session state tracking and panel; agent state available to roast context.
+- [ ] Remove SceneKit assistant viewer, Mixamo import, VRM probe and tests.
 
-- [x] Intervention message schema and deterministic fallback.
-- [x] Chat/tool data model placeholders.
-- [x] Grounded read-tool core.
-- [x] Confirmation-required write proposal core.
-- [x] Native chat UI.
-- [x] Grounded chat tool executor.
-- [x] Confirmation-gated write proposal UI.
-- [x] Local text-model phrasing over selected structured tool evidence, with deterministic offline fallback.
+### R4: Timelapse
 
-### Phase 7: Return Verification and Reporting
+- [ ] Per-unit recorder: ScreenCaptureKit main-display frames + optional camera PiP every 2 s, H.264 via AVAssetWriter.
+- [ ] Storage layout, retention cleanup (default 30 days).
+- [ ] Strike/return markers; player with marked scrubber; daily reel.
 
-- [x] Return verifier.
-- [x] Score calculator.
-- [x] Daily metric aggregation core.
-- [x] JSON/CSV structured export core.
-- [x] Daily dashboard UI.
-- [x] Weekly dashboard UI.
-- [x] Local summary generation.
-- [x] Return observations and verifier confidence/timestamps persisted across relaunches.
+### R5: Dashboard and vision backstop
 
-### Phase 8: Hardening
+- [ ] Today: units planned/done, median time to return with 7-day trend, strikes by site/hour, estimate accuracy, read-after list, reel, summary.
+- [ ] Week view updated to v2 metrics.
+- [ ] Chat moved to Claude API with new read tools and write proposals (spec §12.5).
+- [ ] Local vision backstop during units for uncovered apps/pages (spec §7.4) and title-keyword instant-block rules.
+- [ ] Remove the Transformers backend; keep MLX and local OpenAI-compatible server.
 
-- [x] Failure states represented in models.
-- [x] Permission-loss diagnostics refreshed during monitoring with metadata-only/model-failure fallback.
-- [x] Opt-in native sidecar supervisor with bounded exponential backoff and restart limits.
-- [x] Native-host reconnect integration tests.
-- [x] End-to-end shortened-threshold workflow.
-- [x] Invalid model JSON receives one correction retry before becoming uncertain.
+### R6: Later
 
-## Non-Negotiable Guardrails
+- [ ] Gamification designed against novelty decay.
+- [ ] Proactive stuck detection.
+- [ ] Camera presence check during breaks.
+- [ ] Hosts/PF-level feed blocking.
+- [ ] Ambient mode outside a plan.
 
-- Never write screenshots to disk.
-- Never log raw image bytes or full native IPC payloads containing images.
-- Never use cloud inference or telemetry.
-- Never let model output directly close tabs, terminate apps, mutate settings, or mutate the database.
-- Only terminate apps or close tabs from explicit user blacklist rules with `auto_close = true`.
-- General browsing is never automatically closed in v1 unless an explicit blacklist rule matched.
-- Force Quit and system controls must remain possible.
+## Deferred (do not work on unless asked)
+
+- Developer ID signing, notarization, stapling.
+- GRDB integration (current SQLite store is fine).
+- Transformers/PyTorch MPS benchmark.
+- Direct VRM renderer and Mixamo retargeting.
+- Games/porn escalation ladder improvements (code stays as is).
 
 ## Next Best Work
 
-1. Select a Developer ID team, archive, notarize, and staple the maintained Xcode build on a signing-capable machine.
-2. Add the optional GRDB wrapper once dependency fetching is available; the current SQLite store already applies the same migrations.
-3. Install and verify the selected MLX models, then complete the Transformers schema benchmark on a Metal/MPS-capable interactive host.
-4. Select and vendor a source-audited direct VRM renderer, then implement the humanoid retargeting seam described in `docs/virtual-assistant.md`; local VRM 0.x/1.0 preflight is already implemented.
+1. R0/R1: user loads the extension and runs the dev app; fix whatever the real Vivaldi/Safari run turns up.
+2. R2: `daily_plans`/`work_units` migrations and the day-state machine, replacing the R1 pseudo-unit.
+3. R2: planning window with Claude planning (reuse `ClaudeClient`, effort `high`).
 
-## Environment-Gated Completion Notes
+## Guardrails
 
-- No Developer ID code-signing identity is installed in this keychain, so notarization and stapling cannot be executed here.
-- This checkout has no GRDB source cache and network dependency fetching is unavailable; the versioned SQLite implementation remains buildable and tested.
-- The active Python environment has no Torch/MPS runtime or installed MLX model, so real-weight latency/schema acceptance remains a hardware/setup task. Mock and adapter paths are tested.
-- `xcodebuild` cannot load this host's `IDESimulatorFoundation` because `CoreSimulator.framework` is missing. SwiftPM builds the same authoritative sources successfully; the Xcode source graph and plists are validated separately.
+- Model output never directly closes tabs, quits apps, changes settings, or writes to the database.
+- Cards and calls never wait on the network; deterministic fallback text shows first.
+- Screenshots for classification go only to the local vision model.
+- Never force-terminate apps for feed or browser enforcement; normal termination only.
+- Force Quit and system shortcuts always work; overlays never block them.
+- Commit only when the user asks.

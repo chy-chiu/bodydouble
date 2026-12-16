@@ -12,8 +12,78 @@ public struct DatabaseMigration: Sendable {
 
 public enum DatabaseMigrations {
     public static let all: [DatabaseMigration] = [
-        DatabaseMigration(identifier: "001_initial_schema", sql: initialSchema)
+        DatabaseMigration(identifier: "001_initial_schema", sql: initialSchema),
+        DatabaseMigration(identifier: "002_feed_blocking", sql: feedBlockingSchema)
     ]
+
+    /// v2 R1: feed rules, strikes, blocker responses, read-after list.
+    /// `interventions` is rebuilt so card interventions (which have no distraction episode)
+    /// can reference a strike instead; `episode_id` keeps its column but loses the foreign key.
+    public static let feedBlockingSchema = """
+    ALTER TABLE rules ADD COLUMN instant_block BOOLEAN NOT NULL DEFAULT 0;
+
+    ALTER TABLE activity_events ADD COLUMN unit_id TEXT NULL;
+    ALTER TABLE activity_events ADD COLUMN day_state TEXT NULL;
+
+    CREATE TABLE interventions_v2 (
+        id TEXT PRIMARY KEY,
+        episode_id TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL,
+        stage INTEGER NOT NULL,
+        surface TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        suggested_next_action TEXT NULL,
+        model_id TEXT NULL,
+        delivery_success BOOLEAN NOT NULL,
+        user_action TEXT NULL,
+        unit_id TEXT NULL,
+        strike_id TEXT NULL
+    );
+    INSERT INTO interventions_v2
+        (id, episode_id, created_at, stage, surface, title, message, suggested_next_action, model_id, delivery_success, user_action)
+        SELECT id, episode_id, created_at, stage, surface, title, message, suggested_next_action, model_id, delivery_success, user_action
+        FROM interventions;
+    DROP TABLE interventions;
+    ALTER TABLE interventions_v2 RENAME TO interventions;
+
+    CREATE TABLE IF NOT EXISTS strikes (
+        id TEXT PRIMARY KEY,
+        unit_id TEXT NOT NULL,
+        at TIMESTAMP NOT NULL,
+        source TEXT NOT NULL,
+        target TEXT NOT NULL,
+        rule_id TEXT NULL,
+        strike_number INTEGER NOT NULL,
+        card_shown_at TIMESTAMP NULL,
+        returned_at TIMESTAMP NULL,
+        time_to_return_seconds REAL NULL,
+        outcome TEXT NULL
+    );
+    CREATE INDEX IF NOT EXISTS strikes_unit_at ON strikes(unit_id, at);
+
+    CREATE TABLE IF NOT EXISTS blocker_responses (
+        id TEXT PRIMARY KEY,
+        strike_id TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL,
+        chip TEXT NULL,
+        text TEXT NULL,
+        next_step TEXT NOT NULL,
+        encouragement TEXT NOT NULL,
+        proposed_goal_rewrite TEXT NULL,
+        accepted BOOLEAN NULL,
+        model_id TEXT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS read_after (
+        id TEXT PRIMARY KEY,
+        url TEXT NOT NULL UNIQUE,
+        title TEXT NULL,
+        domain TEXT NOT NULL,
+        saved_at TIMESTAMP NOT NULL,
+        opened_at TIMESTAMP NULL
+    );
+    """
 
     public static let initialSchema = """
     CREATE TABLE IF NOT EXISTS settings (

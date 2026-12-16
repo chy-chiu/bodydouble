@@ -27,6 +27,8 @@ public struct Rule: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var autoClose: Bool
     public var allowForcedTermination: Bool
+    /// Feed rule: acts the instant it matches (extension tab close, reminder card), never via the escalation ladder.
+    public var instantBlock: Bool
     public var createdAt: Date
 
     public init(
@@ -38,6 +40,7 @@ public struct Rule: Codable, Equatable, Sendable {
         enabled: Bool = true,
         autoClose: Bool = false,
         allowForcedTermination: Bool = false,
+        instantBlock: Bool = false,
         createdAt: Date = Date()
     ) throws {
         if matchMode == .regex {
@@ -51,6 +54,7 @@ public struct Rule: Codable, Equatable, Sendable {
         self.enabled = enabled
         self.autoClose = autoClose
         self.allowForcedTermination = allowForcedTermination
+        self.instantBlock = instantBlock
         self.createdAt = createdAt
     }
 

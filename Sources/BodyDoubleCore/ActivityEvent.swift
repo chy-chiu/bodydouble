@@ -67,6 +67,8 @@ public struct StoredIntervention: Codable, Equatable, Sendable {
     public var modelID: String?
     public var deliverySuccess: Bool
     public var userAction: String?
+    public var unitID: UUID?
+    public var strikeID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -76,7 +78,9 @@ public struct StoredIntervention: Codable, Equatable, Sendable {
         message: InterventionMessage,
         modelID: String? = nil,
         deliverySuccess: Bool = true,
-        userAction: String? = nil
+        userAction: String? = nil,
+        unitID: UUID? = nil,
+        strikeID: UUID? = nil
     ) {
         self.id = id
         self.episodeID = episodeID
@@ -89,5 +93,7 @@ public struct StoredIntervention: Codable, Equatable, Sendable {
         self.modelID = modelID
         self.deliverySuccess = deliverySuccess
         self.userAction = userAction
+        self.unitID = unitID
+        self.strikeID = strikeID
     }
 }

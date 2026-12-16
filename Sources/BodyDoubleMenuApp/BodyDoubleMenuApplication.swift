@@ -400,6 +400,7 @@ final class MenuAppState: ObservableObject {
 
     var store: SQLiteStore?
     let bridgeService = NativeBridgeService()
+    lazy var feed = FeedEnforcementController(app: self)
     private let screenCapture = ScreenCaptureKitService()
     let notifications = NotificationService.sharedIfAvailable
     var inferenceClient: InferenceSidecarClient?
@@ -449,6 +450,8 @@ final class MenuAppState: ObservableObject {
             startHeartbeatAndSampling()
             refreshPermissionStatus()
             refreshNotificationStatus()
+            feed.start()
+            refreshProductData()
         } catch {
             monitoringStatus = "Degraded: \(shortError(error))"
             appendLog("Initialization failed: \(String(reflecting: error))")
@@ -456,6 +459,7 @@ final class MenuAppState: ObservableObject {
     }
 
     func stopManagedServices() {
+        feed.stop()
         samplingTimer?.invalidate()
         heartbeatTimer?.invalidate()
         sidecarSupervisor?.stop()
@@ -566,6 +570,7 @@ final class MenuAppState: ObservableObject {
     }
 
     func sampleForegroundApp() {
+        defer { feed.pushEnforcementState() }
         let now = Date()
         let scheduledWindowActive = schedule.windows.isEmpty || schedule.activeWindow(at: now) != nil
         let monitoringWindowActive = scheduledWindowActive || manualMonitoringEnabled
@@ -622,6 +627,7 @@ final class MenuAppState: ObservableObject {
         handleIntervention(result)
         handleProductiveOffTask(event: result.event)
         observeReturn(event: result.event)
+        feed.observe(event: result.event, observation: observation)
         refreshProductData()
         if result.event.state == .uncertain || result.event.classificationSource == .metadataHeuristic {
             classifyAmbiguousObservation(observation, replacingEventID: result.event.id)
@@ -792,6 +798,7 @@ final class MenuAppState: ObservableObject {
                 handleIntervention(result)
                 handleProductiveOffTask(event: result.event)
                 observeReturn(event: result.event)
+                feed.observe(event: result.event, observation: observation)
                 inferenceStatus = "Automatic: \(classification.state.rawValue)"
                 refreshProductData()
             } catch {

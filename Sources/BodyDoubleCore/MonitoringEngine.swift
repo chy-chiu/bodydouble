@@ -49,6 +49,19 @@ public struct MonitoringEngine: Sendable {
         )
         var episode = activeEpisode
 
+        // Feed rules act instantly through the extension, browser policy and reminder card
+        // (spec §7). They never open an episode or escalate through the v1 ladder.
+        if ruleEngine.matchingRule(id: classification.matchedRuleID)?.instantBlock == true {
+            let event = ActivityEvent(
+                observation: observation,
+                classification: classification,
+                goalID: activeGoal?.id,
+                episodeID: nil,
+                createdAt: now
+            )
+            return MonitoringEngineResult(event: event, episode: activeEpisode, intervention: nil, action: nil)
+        }
+
         if episode == nil, classification.state == .distracted {
             episode = DistractionEpisode(
                 startedAt: observation.observedAt,

@@ -92,3 +92,26 @@ public enum ForegroundApplicationReader {
         )
     }
 }
+
+public enum AccessibilityWindowRaiser {
+    /// Raises the window of `processID` whose title equals `title` (or, failing that, contains it).
+    @discardableResult
+    public static func raise(processID: pid_t, title: String) -> Bool {
+        guard AXIsProcessTrusted(), !title.isEmpty else { return false }
+        let appElement = AXUIElementCreateApplication(processID)
+        var windowsValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue) == .success,
+              let windows = windowsValue as? [AXUIElement] else { return false }
+        func windowTitle(_ window: AXUIElement) -> String? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &value) == .success else { return nil }
+            return value as? String
+        }
+        let match = windows.first { windowTitle($0) == title }
+            ?? windows.first { windowTitle($0)?.localizedCaseInsensitiveContains(title) == true }
+        guard let window = match else { return false }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, window)
+        return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
+    }
+}

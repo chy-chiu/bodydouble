@@ -74,7 +74,7 @@ final class NativeHost: @unchecked Sendable {
                 writeDiagnostic("dropping message without recognized type")
                 return
             }
-            guard type == .activeTabChanged || type == .closeTabResult else {
+            guard type.isExtensionToApp else {
                 writeDiagnostic("dropping unexpected extension-to-app message")
                 return
             }

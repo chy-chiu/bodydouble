@@ -26,12 +26,21 @@ open .build/dev-app/BodyDouble.app
 
 For normal native development, open `macos/BodyDouble.xcodeproj` and use the shared `BodyDouble` scheme. The Developer ID archive/notarization flow is documented in `macos/README.md` and requires an Apple developer team plus a notary keychain profile.
 
-Build the native host and install its manifest using the 32-character extension ID shown in Vivaldi:
+Install the native host and load the extension (spec §7.2):
 
 ```sh
-swift build --product bodydouble-native-host
-scripts/install-native-host.sh EXTENSION_ID "$PWD/.build/debug/bodydouble-native-host"
+scripts/install-native-host.sh
 ```
+
+With no arguments the script builds the host in release mode, copies it to `~/Library/Application Support/BodyDouble/bin/`, and registers it for the extension ID `hgfinjkihkbkeeajdnjcakhbmbcfcjme`. The ID is fixed by the `key` in `extension/manifest.json`, so it is the same on every unpacked load. Then in Vivaldi:
+
+1. Open `vivaldi://extensions`, enable Developer mode, choose Load unpacked and select `extension/`.
+2. Open the extension's details and turn on **Allow in Private**. Without it, private windows are only covered by the app's backup checks.
+3. Start the app. Settings → Blocklist should show "Extension 0.2.0 connected".
+
+To register another ID or host binary: `scripts/install-native-host.sh EXTENSION_ID /absolute/path/to/bodydouble-native-host`.
+
+Claude API key (roasts and blocker help; spec §12.1): set `ANTHROPIC_API_KEY` in the app's environment, or paste a key in Settings → Blocklist → Save key to store it in the Keychain. Without a key, cards use the built-in templates. Each rebuild of the ad-hoc signed dev app may make macOS ask again for Keychain access.
 
 Model setup is local and explicit:
 
