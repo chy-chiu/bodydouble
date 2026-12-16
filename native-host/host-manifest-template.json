@@ -1,0 +1,9 @@
+{
+  "name": "com.bodydouble.native_host",
+  "description": "BodyDouble Vivaldi Native Messaging Relay",
+  "path": "__BODYDOUBLE_NATIVE_HOST_PATH__",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://__EXTENSION_ID__/"
+  ]
+}

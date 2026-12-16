@@ -1,0 +1,23 @@
+[project]
+name = "bodydouble-inference"
+version = "0.1.0"
+description = "Local-only BodyDouble inference sidecar"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+mlx = [
+  "mlx",
+  "mlx-lm",
+  "mlx-vlm",
+  "pillow"
+]
+transformers-vlm = [
+  "pillow",
+  "torch",
+  "torchvision",
+  "transformers",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

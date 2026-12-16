@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bodydouble.local/schemas/native-messaging.schema.json",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["type", "protocol_version", "timestamp", "window_id", "tab_id", "url", "domain", "title", "incognito"],
+      "properties": {
+        "type": { "const": "active_tab_changed" },
+        "protocol_version": { "const": 1 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "window_id": { "type": "integer" },
+        "tab_id": { "type": "integer" },
+        "url": { "type": ["string", "null"] },
+        "domain": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "incognito": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "protocol_version", "command_id", "tab_id", "expected_domain"],
+      "properties": {
+        "type": { "const": "close_tab" },
+        "protocol_version": { "const": 1 },
+        "command_id": { "type": "string" },
+        "tab_id": { "type": "integer" },
+        "expected_domain": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "protocol_version", "command_id", "success", "error"],
+      "properties": {
+        "type": { "const": "close_tab_result" },
+        "protocol_version": { "const": 1 },
+        "command_id": { "type": "string" },
+        "success": { "type": "boolean" },
+        "error": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "protocol_version", "timestamp", "status"],
+      "properties": {
+        "type": { "const": "native_host_status" },
+        "protocol_version": { "const": 1 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "status": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

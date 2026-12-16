@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "candidates": [
+    {
+      "id": "qwen2-vl-2b-mlx-4bit",
+      "role": "vision",
+      "backend": "mlx",
+      "model_id": "mlx-community/Qwen2-VL-2B-Instruct-4bit",
+      "estimated_disk_gb": 1.5,
+      "estimated_memory_gb": 5,
+      "notes": "Small development VLM for Apple Silicon compatibility checks."
+    },
+    {
+      "id": "qwen2.5-vl-7b-mlx-4bit",
+      "role": "vision",
+      "backend": "mlx",
+      "model_id": "mlx-community/Qwen2.5-VL-7B-Instruct-4bit",
+      "estimated_disk_gb": 5.5,
+      "estimated_memory_gb": 12,
+      "notes": "Preferred higher-quality local vision candidate for a 48 GB Mac."
+    },
+    {
+      "id": "qwen2.5-7b-mlx-4bit",
+      "role": "text",
+      "backend": "mlx",
+      "model_id": "mlx-community/Qwen2.5-7B-Instruct-4bit",
+      "estimated_disk_gb": 5,
+      "estimated_memory_gb": 10,
+      "notes": "Local intervention, summary, and chat candidate."
+    },
+    {
+      "id": "qwen3.5-4b-transformers",
+      "role": "vision",
+      "backend": "transformers",
+      "model_id": "Qwen/Qwen3.5-4B",
+      "estimated_disk_gb": 9,
+      "estimated_memory_gb": 14,
+      "notes": "Torch/Torchvision diagnostic candidate; requires MPS for usable latency."
+    }
+  ]
+}

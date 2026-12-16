@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "BodyDouble Vivaldi Bridge",
+  "version": "0.1.0",
+  "description": "Sends active Vivaldi tab metadata to the local BodyDouble app via Chromium Native Messaging.",
+  "permissions": ["tabs", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "minimum_chrome_version": "116"
+}

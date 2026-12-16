@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bodydouble.local/schemas/intervention-message.schema.json",
+  "type": "object",
+  "required": ["title", "message", "suggested_next_action"],
+  "properties": {
+    "title": { "type": "string", "maxLength": 60 },
+    "message": { "type": "string", "maxLength": 300 },
+    "suggested_next_action": { "type": ["string", "null"], "maxLength": 160 }
+  },
+  "additionalProperties": false
+}

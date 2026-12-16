@@ -1,0 +1,472 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A00000000000000000000001 /* ActivityEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000001 /* ActivityEvent.swift */; };
+		A00000000000000000000002 /* AppData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000002 /* AppData.swift */; };
+		A00000000000000000000003 /* ChatTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000003 /* ChatTools.swift */; };
+		A00000000000000000000004 /* ClosureAndTerminationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000004 /* ClosureAndTerminationPolicy.swift */; };
+		A0000000000000000000001B /* ClassificationConfidencePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000001B /* ClassificationConfidencePolicy.swift */; };
+		A0000000000000000000001C /* VRMAssetProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000001C /* VRMAssetProbe.swift */; };
+		A00000000000000000000005 /* Domain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000005 /* Domain.swift */; };
+		A00000000000000000000006 /* InferenceFreshness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000006 /* InferenceFreshness.swift */; };
+		A00000000000000000000007 /* InferenceSidecarClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000007 /* InferenceSidecarClient.swift */; };
+		A00000000000000000000008 /* LocalEndpointPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000008 /* LocalEndpointPolicy.swift */; };
+		A00000000000000000000009 /* LocalJSONStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000009 /* LocalJSONStore.swift */; };
+		A0000000000000000000000A /* MacOSAdapters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000A /* MacOSAdapters.swift */; };
+		A0000000000000000000000B /* MonitoringEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000B /* MonitoringEngine.swift */; };
+		A0000000000000000000000C /* NativeBridgeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000C /* NativeBridgeService.swift */; };
+		A0000000000000000000000D /* NativeMessagingProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000D /* NativeMessagingProtocol.swift */; };
+		A0000000000000000000000E /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000E /* NotificationService.swift */; };
+		A0000000000000000000000F /* Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000000F /* Persistence.swift */; };
+		A00000000000000000000010 /* Policy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000010 /* Policy.swift */; };
+		A00000000000000000000011 /* Reporting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000011 /* Reporting.swift */; };
+		A00000000000000000000012 /* ReturnVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000012 /* ReturnVerification.swift */; };
+		A00000000000000000000013 /* Rules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000013 /* Rules.swift */; };
+		A00000000000000000000014 /* SQLiteStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000014 /* SQLiteStore.swift */; };
+		A00000000000000000000015 /* Schedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000015 /* Schedule.swift */; };
+		A00000000000000000000016 /* Scoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000016 /* Scoring.swift */; };
+		A00000000000000000000017 /* ScreenCaptureKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000017 /* ScreenCaptureKitService.swift */; };
+		A00000000000000000000018 /* SidecarSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000018 /* SidecarSupervisor.swift */; };
+		A00000000000000000000019 /* Simulation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000019 /* Simulation.swift */; };
+		A0000000000000000000001A /* UnixSocketBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70000000000000000000001A /* UnixSocketBridge.swift */; };
+		D00000000000000000000001 /* AssistantViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800000000000000000000001 /* AssistantViewer.swift */; };
+		D00000000000000000000002 /* BodyDoubleMenuApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800000000000000000000002 /* BodyDoubleMenuApplication.swift */; };
+		D00000000000000000000003 /* ProductUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800000000000000000000003 /* ProductUI.swift */; };
+		E00000000000000000000001 /* libBodyDoubleCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 600000000000000000000002 /* libBodyDoubleCore.a */; };
+		E00000000000000000000002 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = C00000000000000000000001 /* libsqlite3.tbd */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B00000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 200000000000000000000002;
+			remoteInfo = BodyDoubleCore;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		600000000000000000000001 /* BodyDouble.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BodyDouble.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		600000000000000000000002 /* libBodyDoubleCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libBodyDoubleCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		700000000000000000000001 /* ActivityEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityEvent.swift; sourceTree = "<group>"; };
+		700000000000000000000002 /* AppData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppData.swift; sourceTree = "<group>"; };
+		700000000000000000000003 /* ChatTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTools.swift; sourceTree = "<group>"; };
+		700000000000000000000004 /* ClosureAndTerminationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClosureAndTerminationPolicy.swift; sourceTree = "<group>"; };
+		70000000000000000000001B /* ClassificationConfidencePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassificationConfidencePolicy.swift; sourceTree = "<group>"; };
+		70000000000000000000001C /* VRMAssetProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VRMAssetProbe.swift; sourceTree = "<group>"; };
+		700000000000000000000005 /* Domain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Domain.swift; sourceTree = "<group>"; };
+		700000000000000000000006 /* InferenceFreshness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InferenceFreshness.swift; sourceTree = "<group>"; };
+		700000000000000000000007 /* InferenceSidecarClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InferenceSidecarClient.swift; sourceTree = "<group>"; };
+		700000000000000000000008 /* LocalEndpointPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalEndpointPolicy.swift; sourceTree = "<group>"; };
+		700000000000000000000009 /* LocalJSONStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalJSONStore.swift; sourceTree = "<group>"; };
+		70000000000000000000000A /* MacOSAdapters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSAdapters.swift; sourceTree = "<group>"; };
+		70000000000000000000000B /* MonitoringEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitoringEngine.swift; sourceTree = "<group>"; };
+		70000000000000000000000C /* NativeBridgeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridgeService.swift; sourceTree = "<group>"; };
+		70000000000000000000000D /* NativeMessagingProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMessagingProtocol.swift; sourceTree = "<group>"; };
+		70000000000000000000000E /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		70000000000000000000000F /* Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Persistence.swift; sourceTree = "<group>"; };
+		700000000000000000000010 /* Policy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Policy.swift; sourceTree = "<group>"; };
+		700000000000000000000011 /* Reporting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reporting.swift; sourceTree = "<group>"; };
+		700000000000000000000012 /* ReturnVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReturnVerification.swift; sourceTree = "<group>"; };
+		700000000000000000000013 /* Rules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rules.swift; sourceTree = "<group>"; };
+		700000000000000000000014 /* SQLiteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteStore.swift; sourceTree = "<group>"; };
+		700000000000000000000015 /* Schedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Schedule.swift; sourceTree = "<group>"; };
+		700000000000000000000016 /* Scoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Scoring.swift; sourceTree = "<group>"; };
+		700000000000000000000017 /* ScreenCaptureKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureKitService.swift; sourceTree = "<group>"; };
+		700000000000000000000018 /* SidecarSupervisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidecarSupervisor.swift; sourceTree = "<group>"; };
+		700000000000000000000019 /* Simulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Simulation.swift; sourceTree = "<group>"; };
+		70000000000000000000001A /* UnixSocketBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnixSocketBridge.swift; sourceTree = "<group>"; };
+		800000000000000000000001 /* AssistantViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantViewer.swift; sourceTree = "<group>"; };
+		800000000000000000000002 /* BodyDoubleMenuApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyDoubleMenuApplication.swift; sourceTree = "<group>"; };
+		800000000000000000000003 /* ProductUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductUI.swift; sourceTree = "<group>"; };
+		900000000000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		900000000000000000000002 /* BodyDouble.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BodyDouble.entitlements; sourceTree = "<group>"; };
+		900000000000000000000003 /* ExportOptions.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ExportOptions.plist; sourceTree = "<group>"; };
+		C00000000000000000000001 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.text-based-dylib-definition; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		300000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E00000000000000000000001 /* libBodyDoubleCore.a in Frameworks */,
+				E00000000000000000000002 /* libsqlite3.tbd in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		300000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		100000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000003 /* BodyDoubleCore */,
+				100000000000000000000004 /* BodyDoubleMenuApp */,
+				100000000000000000000005 /* BodyDouble */,
+				900000000000000000000003 /* ExportOptions.plist */,
+				100000000000000000000006 /* Frameworks */,
+				100000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		100000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				600000000000000000000001 /* BodyDouble.app */,
+				600000000000000000000002 /* libBodyDoubleCore.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		100000000000000000000003 /* BodyDoubleCore */ = {
+			isa = PBXGroup;
+			children = (
+				700000000000000000000001 /* ActivityEvent.swift */,
+				700000000000000000000002 /* AppData.swift */,
+				700000000000000000000003 /* ChatTools.swift */,
+				700000000000000000000004 /* ClosureAndTerminationPolicy.swift */,
+				70000000000000000000001B /* ClassificationConfidencePolicy.swift */,
+				700000000000000000000005 /* Domain.swift */,
+				700000000000000000000006 /* InferenceFreshness.swift */,
+				700000000000000000000007 /* InferenceSidecarClient.swift */,
+				700000000000000000000008 /* LocalEndpointPolicy.swift */,
+				700000000000000000000009 /* LocalJSONStore.swift */,
+				70000000000000000000000A /* MacOSAdapters.swift */,
+				70000000000000000000000B /* MonitoringEngine.swift */,
+				70000000000000000000000C /* NativeBridgeService.swift */,
+				70000000000000000000000D /* NativeMessagingProtocol.swift */,
+				70000000000000000000000E /* NotificationService.swift */,
+				70000000000000000000000F /* Persistence.swift */,
+				700000000000000000000010 /* Policy.swift */,
+				700000000000000000000011 /* Reporting.swift */,
+				700000000000000000000012 /* ReturnVerification.swift */,
+				700000000000000000000013 /* Rules.swift */,
+				700000000000000000000014 /* SQLiteStore.swift */,
+				700000000000000000000015 /* Schedule.swift */,
+				700000000000000000000016 /* Scoring.swift */,
+				700000000000000000000017 /* ScreenCaptureKitService.swift */,
+				700000000000000000000018 /* SidecarSupervisor.swift */,
+				700000000000000000000019 /* Simulation.swift */,
+				70000000000000000000001A /* UnixSocketBridge.swift */,
+				70000000000000000000001C /* VRMAssetProbe.swift */,
+			);
+			name = BodyDoubleCore;
+			path = ../Sources/BodyDoubleCore;
+			sourceTree = "<group>";
+		};
+		100000000000000000000004 /* BodyDoubleMenuApp */ = {
+			isa = PBXGroup;
+			children = (
+				800000000000000000000001 /* AssistantViewer.swift */,
+				800000000000000000000002 /* BodyDoubleMenuApplication.swift */,
+				800000000000000000000003 /* ProductUI.swift */,
+			);
+			name = BodyDoubleMenuApp;
+			path = ../Sources/BodyDoubleMenuApp;
+			sourceTree = "<group>";
+		};
+		100000000000000000000005 /* BodyDouble */ = {
+			isa = PBXGroup;
+			children = (
+				900000000000000000000001 /* Info.plist */,
+				900000000000000000000002 /* BodyDouble.entitlements */,
+			);
+			path = BodyDouble;
+			sourceTree = "<group>";
+		};
+		100000000000000000000006 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000001 /* libsqlite3.tbd */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		200000000000000000000001 /* BodyDouble */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 500000000000000000000002 /* Build configuration list for PBXNativeTarget "BodyDouble" */;
+			buildPhases = (
+				300000000000000000000002 /* Sources */,
+				300000000000000000000001 /* Frameworks */,
+				300000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000000000000000000002 /* PBXTargetDependency */,
+			);
+			name = BodyDouble;
+			productName = BodyDouble;
+			productReference = 600000000000000000000001 /* BodyDouble.app */;
+			productType = "com.apple.product-type.application";
+		};
+		200000000000000000000002 /* BodyDoubleCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 500000000000000000000003 /* Build configuration list for PBXNativeTarget "BodyDoubleCore" */;
+			buildPhases = (
+				300000000000000000000005 /* Sources */,
+				300000000000000000000004 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BodyDoubleCore;
+			productName = BodyDoubleCore;
+			productReference = 600000000000000000000002 /* libBodyDoubleCore.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2660;
+				LastUpgradeCheck = 2660;
+				TargetAttributes = {
+					200000000000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					200000000000000000000002 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+				};
+			};
+			buildConfigurationList = 500000000000000000000001 /* Build configuration list for PBXProject "BodyDouble" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 100000000000000000000001;
+			productRefGroup = 100000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				200000000000000000000001 /* BodyDouble */,
+				200000000000000000000002 /* BodyDoubleCore */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		300000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		300000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D00000000000000000000001 /* AssistantViewer.swift in Sources */,
+				D00000000000000000000002 /* BodyDoubleMenuApplication.swift in Sources */,
+				D00000000000000000000003 /* ProductUI.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		300000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000001 /* ActivityEvent.swift in Sources */,
+				A00000000000000000000002 /* AppData.swift in Sources */,
+				A00000000000000000000003 /* ChatTools.swift in Sources */,
+				A00000000000000000000004 /* ClosureAndTerminationPolicy.swift in Sources */,
+				A0000000000000000000001B /* ClassificationConfidencePolicy.swift in Sources */,
+				A00000000000000000000005 /* Domain.swift in Sources */,
+				A00000000000000000000006 /* InferenceFreshness.swift in Sources */,
+				A00000000000000000000007 /* InferenceSidecarClient.swift in Sources */,
+				A00000000000000000000008 /* LocalEndpointPolicy.swift in Sources */,
+				A00000000000000000000009 /* LocalJSONStore.swift in Sources */,
+				A0000000000000000000000A /* MacOSAdapters.swift in Sources */,
+				A0000000000000000000000B /* MonitoringEngine.swift in Sources */,
+				A0000000000000000000000C /* NativeBridgeService.swift in Sources */,
+				A0000000000000000000000D /* NativeMessagingProtocol.swift in Sources */,
+				A0000000000000000000000E /* NotificationService.swift in Sources */,
+				A0000000000000000000000F /* Persistence.swift in Sources */,
+				A00000000000000000000010 /* Policy.swift in Sources */,
+				A00000000000000000000011 /* Reporting.swift in Sources */,
+				A00000000000000000000012 /* ReturnVerification.swift in Sources */,
+				A00000000000000000000013 /* Rules.swift in Sources */,
+				A00000000000000000000014 /* SQLiteStore.swift in Sources */,
+				A00000000000000000000015 /* Schedule.swift in Sources */,
+				A00000000000000000000016 /* Scoring.swift in Sources */,
+				A00000000000000000000017 /* ScreenCaptureKitService.swift in Sources */,
+				A00000000000000000000018 /* SidecarSupervisor.swift in Sources */,
+				A00000000000000000000019 /* Simulation.swift in Sources */,
+				A0000000000000000000001A /* UnixSocketBridge.swift in Sources */,
+				A0000000000000000000001C /* VRMAssetProbe.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B00000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 200000000000000000000002 /* BodyDoubleCore */;
+			targetProxy = B00000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		400000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		400000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		400000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BodyDouble/BodyDouble.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BodyDouble/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bodydouble.app;
+				PRODUCT_NAME = BodyDouble;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		400000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BodyDouble/BodyDouble.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BodyDouble/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bodydouble.app;
+				PRODUCT_NAME = BodyDouble;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		400000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				PRODUCT_MODULE_NAME = BodyDoubleCore;
+				PRODUCT_NAME = BodyDoubleCore;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		400000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				PRODUCT_MODULE_NAME = BodyDoubleCore;
+				PRODUCT_NAME = BodyDoubleCore;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		500000000000000000000001 /* Build configuration list for PBXProject "BodyDouble" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				400000000000000000000001 /* Debug */,
+				400000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		500000000000000000000002 /* Build configuration list for PBXNativeTarget "BodyDouble" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				400000000000000000000003 /* Debug */,
+				400000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		500000000000000000000003 /* Build configuration list for PBXNativeTarget "BodyDoubleCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				400000000000000000000005 /* Debug */,
+				400000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}

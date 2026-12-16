@@ -1,0 +1,7 @@
+{
+  "state": "distracted",
+  "category": "game",
+  "confidence": 1.0,
+  "goal_relevance": 0.0,
+  "source": "application_rule"
+}
