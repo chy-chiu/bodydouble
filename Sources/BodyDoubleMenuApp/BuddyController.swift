@@ -19,6 +19,7 @@ final class BuddyController: ObservableObject {
     @Published var speakCalls = false
 
     private var baseActivity: ActivityState = .uncertain
+    private var userIdle = false
     private var transientMood: BuddyMood?
     private var transientUntil: Date?
     private var bubbleUntil: Date?
@@ -170,13 +171,21 @@ final class BuddyController: ObservableObject {
         recomputeMood()
     }
 
+    /// Set from each sample once input has been idle past the threshold (and no one is on camera).
+    func setIdle(_ idle: Bool) {
+        guard idle != userIdle else { return }
+        userIdle = idle
+        recomputeMood()
+    }
+
     func observe(activity: ActivityState) {
         baseActivity = activity
         recomputeMood()
     }
 
     private func baseMood() -> BuddyMood {
-        // Working by default; asleep only while the user has paused or is on a break.
+        // Working by default; asleep while the user is idle, paused or on a break.
+        if userIdle { return .sleeping }
         switch app.day.state {
         case .paused, .breakTime: return .sleeping
         case .off, .planning, .gap: return .working
@@ -205,6 +214,8 @@ final class BuddyController: ObservableObject {
             bubble = nil
             bubbleUntil = nil
         }
+        // Wake as soon as there is input again rather than waiting for the next 10 s sample.
+        if userIdle, IdleTimeReader.idleSeconds() < 3 { userIdle = false }
         recomputeMood()
         if Int(now.timeIntervalSince1970) % 30 == 0 { refreshAgents() }
     }

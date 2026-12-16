@@ -494,6 +494,7 @@ final class MenuAppState: ObservableObject {
         }
         activeEpisode = result.episode
         updateClassificationState(from: result.event)
+        buddy.setIdle(result.event.state == .idle)
         persist(result: result)
         if intervening {
             handleIntervention(result)
