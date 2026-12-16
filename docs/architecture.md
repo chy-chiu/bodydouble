@@ -1,13 +1,25 @@
 # Architecture
 
-BodyDouble is split into replaceable local components:
+BodyDouble is split into replaceable components:
 
-- Native macOS app: menu-bar UI, dashboard, settings, monitoring orchestration, notifications, overlays, and persistence.
-- `BodyDoubleCore`: deterministic domain logic shared by the app and tests.
-- Vivaldi extension: active tab metadata and exact-tab close command handling.
-- Native messaging host: stdio bridge between Chromium Native Messaging and the app Unix socket.
-- Python inference sidecar: local MLX/MLX-VLM runtime behind a Unix domain socket.
+- **Native macOS app:** menu bar, day-state machine, planning window, unit lifecycle, reminder and blocker cards, break overlay, 2D buddy and agent panel, dashboard, settings, monitoring orchestration, timelapse recorder, persistence.
+- **`BodyDoubleCore`:** deterministic domain logic shared by the app and tests: rules, day states, units, strikes, policies, return verification, metrics.
+- **Vivaldi extension:** enforces feed rules locally (closes tabs on navigation, saves read-after links) from cached enforcement state, reports tab metadata, and activates tabs on request.
+- **Native messaging host:** stdio bridge between Chromium Native Messaging and the app's Unix socket.
+- **OS-level enforcement:** app-activation observer that hides or quits off-limits browsers and other matches during units and breaks.
+- **Python inference sidecar / local OpenAI-compatible server:** local vision model for screen classification only.
+- **Claude API client (Swift, URLSession):** planning, roasts, blocker responses, chat, summaries, with structured JSON output and deterministic fallbacks.
+- **EventKit:** reads today's calendar and writes unit events to the user's Google-synced calendar.
+- **Claude Code hooks:** `scripts/claude-code-hook.sh` reports agent session events to the app socket for the agent panel.
 
-The policy engine is deterministic application code. Models may classify activity or generate wording, but they cannot directly mutate settings, close tabs, terminate apps, or write database changes.
+Policy is deterministic application code. Models classify activity or write words; they cannot close tabs, quit apps, change settings, or write to the database.
 
-The optional assistant viewer is also local-only. SceneKit loads converted Mixamo assets directly; the core VRM probe validates bounded glTF metadata without rendering or conversion. A future direct VRM runtime must remain a replaceable, bundled adapter rather than adding remote asset processing.
+```text
+Vivaldi extension ⇄ native host ⇄ Unix socket ⇄ BodyDouble.app ⇄ SQLite
+                                                   ├─ NSWorkspace / Accessibility (OS enforcement, last on-task context)
+                                                   ├─ ScreenCaptureKit + AVFoundation (timelapse, classification frames)
+                                                   ├─ local vision model (sidecar / local server)
+                                                   ├─ Claude API (text)
+                                                   ├─ EventKit (calendar)
+                                                   └─ Claude Code hooks (agent panel)
+```

@@ -1,8 +1,10 @@
 # BodyDouble
 
-BodyDouble is a local-only macOS productivity monitor for personal use. It tracks activity during configured work windows, checks whether activity matches the declared daily goal, intervenes on sustained distraction, and records local history for dashboard and chat review.
+BodyDouble is a virtual body double for macOS: it plans the day into work units, instantly closes feed sites (reddit, Hacker News, x.com) during the working day in any browser, shows a one-click way back to the work, gives breaks an ending, and keeps a 2D buddy, a Claude Code agent panel, and a private timelapse alongside you.
 
-This repository contains a runnable local MVP:
+The product is being re-aimed from v1 to v2. See `SPECIFICATION.md` (v2) for the design and `PLAN.md` for phase status. The v1 code below is the starting point.
+
+This repository currently contains the v1 local MVP:
 
 - Swift core logic for goals, schedules, rules, classification results, intervention policy, return verification, scoring, and migrations.
 - Buildable SwiftPM development menu-bar app and native-host products.
@@ -107,11 +109,6 @@ scripts/setup-models.sh offline
 
 See `docs/virtual-assistant.md` for the current Mixamo conversion path and direct-VRM integration boundary.
 
-## Privacy Rules
+## Privacy
 
-- No telemetry.
-- No cloud inference.
-- No screenshots written to disk.
-- No image bytes in logs.
-- No localhost HTTP listener for browser integration.
-- Persistent changes proposed by chat require confirmation.
+See `docs/privacy.md`. In short: classification screenshots stay local; text features use the Claude API with text only; timelapse recordings are stored locally with retention.

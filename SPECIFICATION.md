@@ -1,1716 +1,580 @@
-# BodyDouble: Coding-Agent Project Specification
+# BodyDouble: Coding-Agent Project Specification (v2)
 
-**Working name:** BodyDouble  
-**Alternative name:** Lifecoach  
-**Platform:** macOS on Apple Silicon  
-**Initial target:** Personal-use MVP  
-**Primary machine:** M4 Max, 48 GB unified memory  
-**Inference:** Entirely local  
-**UI:** Native menu-bar utility with dashboard, chat, settings, and intervention overlays
+**Platform:** macOS on Apple Silicon (primary machine: M4 Max, 48 GB)
+**Target:** Personal-use tool for one user with ADHD
+**Browser:** Vivaldi (primary, extension-enforced); all other browsers are enforced at the OS level
+**Text AI:** Claude API (planning, roasts, chat, summaries)
+**Vision AI:** Local model only (screen classification)
+**UI:** Menu-bar app, floating 2D buddy, planning window, intervention cards, dashboard
+
+v1 of this spec (games/porn escalation ladder, local-only text models, no calendar or camera) is preserved in git history at the baseline commit. Code built for v1 stays unless this document says to change or remove it.
 
 ---
 
 # 1. Product objective
 
-Build a local macOS application that monitors computer activity during configured work periods, determines whether the user is working toward declared daily goals, intervenes when sustained distraction is detected, and measures whether the intervention caused a return to focused work.
+BodyDouble is a virtual body double. It replaces the person sitting next to you: it knows what you said you'd work on, it notices the moment you drift, it gets you back fast, and it makes being watched feel real.
 
-The primary end-to-end loop is:
+The user's derail pattern, which the whole design targets:
 
-1. The user enters one primary daily goal and optional secondary goals.
-2. The application monitors foreground applications, browser activity, idle state, and periodic screenshots.
-3. Deterministic rules and local visual/language models classify activity.
-4. When distraction is detected, the application sends a firm personalized intervention.
-5. If distraction continues, the application escalates through increasingly intrusive UI.
-6. At the final escalation stage, it may terminate a known game or close the exact offending Vivaldi tab.
-7. It determines whether the user returned to goal-related work for at least 15 minutes.
-8. It stores structured activity and intervention history locally.
-9. It presents daily and weekly summaries and supports grounded local chat over the history.
+> The work gets hard → "I'll take a short break" → open reddit / Hacker News / x.com → cycle between the three → the break never ends.
 
-The application is intended to address avoidance behaviors such as video games, porn, manga, social media, and unrelated browsing during work periods.
+The problem is not breaks. It is breaks with no ending, taken on infinite feeds. So BodyDouble:
+
+1. Plans the day as concrete, time-boxed **work units** every morning.
+2. **Closes feed sites the instant they are opened** during the working day, in any browser, and immediately shows what you were supposed to be doing and one click back to it.
+3. Turns repeated drift into a **"what's blocking you?"** moment instead of more scolding.
+4. Gives breaks **an ending**: breaks are away from the screen, with a countdown and a call back.
+5. Provides **presence**: a 2D buddy that sees you, an agent panel showing Claude Code sessions working alongside you, and a private **timelapse** of each unit.
+6. Measures what matters: **time to return**, units done vs planned, and how long tasks really take vs estimates.
+
+## 1.1 Design principles
+
+- **Speed beats sophistication.** Deterministic rules that act in under a second are the core. Models are for wording and ambiguous cases only.
+- **Make returning the easiest path.** Every intervention carries a one-click way back to the exact work context.
+- **Pre-commitment, not surprise.** Enforcement follows the plan the user made that morning.
+- **Build on things that don't need novelty.** Friction, structure, and check-ins carry the product. Buddy personality, roasts, and gamification are seasoning and must be refreshable.
+- **Reward recovery.** Metrics and copy celebrate coming back quickly, not only unbroken focus.
+- **Models never act.** Model output never directly closes tabs, quits apps, changes settings, or writes to the database. Deterministic policy code does.
 
 ---
 
 # 2. MVP success criterion
 
-The MVP is complete when this scenario works reliably:
+The MVP is complete when this day works end to end:
 
-> During an enabled work period, the user enters a concrete work goal, opens a known game or blacklisted website, receives an immediate personalized intervention, continues despite escalation, has the game terminated or browser tab closed, returns to goal-related work, and later sees the complete episode and outcome in the dashboard.
-
-The MVP does not need to demonstrate clinical efficacy or long-term habit change.
-
----
-
-# 3. Non-goals
-
-Do not implement the following in v1:
-
-- Reinforcement learning or contextual bandits.
-- Model fine-tuning.
-- Cloud inference.
-- Cloud accounts or synchronization.
-- Analytics or telemetry.
-- Calendar, phone, wearable, microphone, or camera integration.
-- Keystroke contents or clipboard capture.
-- Network-level website blocking.
-- Browsers other than Vivaldi.
-- Screenshot retention.
-- Anti-uninstall behavior.
-- Respawning after Force Quit.
-- Resistance to Activity Monitor or system termination.
-- Sophisticated psychiatric diagnosis.
-- Complex break planning.
-- Commercial distribution, App Store packaging, or notarization.
-- General-purpose autonomous agent behavior.
-- Automatic persistent memory changes without user confirmation.
-- Rapid flashing or strobing interventions.
-
-Do not expand the scope unless necessary for the primary loop.
+1. The user unlocks the Mac in the morning. BodyDouble opens the planning window. In under 5 minutes the user brain-dumps tasks, accepts 4–6 proposed units, and the units appear in their Google Calendar.
+2. At the first unit's start time, the buddy calls it. The user starts. The timelapse begins.
+3. The user opens reddit.com in Vivaldi. The tab closes within 1 second. A reminder card shows the unit goal, where they left off, and a roast. "Back to it" returns them to their editor.
+4. The user opens Safari to get around the block. Safari is hidden immediately, and the same card appears. A second attempt quits Safari.
+5. On the third attempt in the unit, the card asks "What's blocking you?" The user types one line and gets a smaller next step.
+6. The unit ends. The user checks in (done / partly / not). A break starts with a full-screen countdown. Only WeChat and Messenger are usable. At the end, the buddy calls the next unit.
+7. At the end of the day, the dashboard shows units done vs planned, time to return, feed attempts, and a timelapse reel with drift moments marked.
 
 ---
 
-# 4. Core requirements
+# 3. Non-goals (v2)
 
-## 4.1 Privacy and locality
-
-All runtime processing must occur locally.
-
-The application must:
-
-- make no telemetry calls;
-- use no remote APIs;
-- require no account;
-- store all data locally;
-- process screenshots only in memory;
-- never write screenshots to disk, caches, logs, crash reports, or databases;
-- avoid logging raw IPC payloads containing images;
-- use the network only during an explicit model-download/setup workflow;
-- run model inference in offline mode after setup.
-
-Persisted data may include:
-
-- timestamps;
-- foreground application identifiers;
-- window titles, unless protected;
-- browser URLs/domains/titles, unless protected;
-- classifications;
-- confidence values;
-- textual model rationales;
-- goals;
-- rules;
-- intervention messages;
-- chat logs;
-- corrections;
-- episode outcomes;
-- summaries.
-
-Use local files with user-only permissions. Database encryption is desirable but not required for the personal MVP.
-
-## 4.2 Required macOS permissions
-
-The onboarding flow must explain and request:
-
-- Screen Recording;
-- Accessibility;
-- Notifications;
-- Launch at Login, where applicable.
-
-The application cannot bypass macOS permission prompts. If a permission is missing, show its status and provide a button that opens the relevant System Settings pane.
-
-## 4.3 Monitoring schedule
-
-Support multiple recurring work windows per weekday.
-
-Example:
-
-```text
-Monday–Friday:
-09:00–12:30
-13:30–18:00
-```
-
-The user may also manually enable or pause monitoring.
-
-Rules:
-
-- At the beginning of a work period, prompt repeatedly until a primary goal is entered.
-- Hard distractions such as known games and porn remain detectable while awaiting a goal.
-- Goal relevance classification is limited until a goal is supplied.
-- Pause and break are the same mechanism in v1.
-- Paused time is recorded.
-- Force Quit remains possible.
-- On relaunch, infer and display monitoring gaps from heartbeat timestamps.
-- When a scheduled period ends, stop interventions unless monitoring was manually extended.
+- Gamification, streaks, rewards (deferred; see §17).
+- Social features, sharing, accounts, sync.
+- Phone monitoring.
+- 3D avatars, VRM, Mixamo, SceneKit (the buddy is 2D).
+- Task-manager integrations (tasks are freeform text).
+- Google Calendar API / OAuth (calendar goes through macOS EventKit; see §6.6).
+- DNS, hosts-file, or network-level blocking (possible later hardening; see §17).
+- Distribution, notarization, App Store packaging.
+- Anti-uninstall, respawn after Force Quit, resistance to Activity Monitor.
+- Clinical claims, diagnosis.
+- Model fine-tuning, RL, bandits.
+- Privacy hardening beyond what already exists. Everything runs on the user's own machine; existing protected-context support stays but is not extended.
 
 ---
 
-# 5. Goals
+# 4. Day model
 
-Each local calendar day may have:
+## 4.1 States
 
-- exactly one primary goal;
-- zero or more secondary goals;
-- optional acceptable supporting activities;
-- manual completion status.
+At any moment BodyDouble is in exactly one day state:
 
-Example:
+| State | Meaning | Feed blocking | Other-browser blocking | Off-goal nudges |
+|---|---|---|---|---|
+| `off` | No plan for today, or after the working day ends | No | No | No |
+| `planning` | Planning window open | Yes | No | No |
+| `unit` | A work unit is running | Yes | Yes | Yes |
+| `break` | A break between units is running | Yes | Yes | Break rules (§8) |
+| `gap` | Inside the working day, between scheduled items (meetings, lunch, unscheduled time) | Yes | No | No |
+| `paused` | Manual escape hatch (§4.4) | No | No | No |
 
-```json
-{
-  "primary_goal": "Finish the first draft of the Methods section",
-  "secondary_goals": [
-    "Run the baseline experiment",
-    "Reply to the collaborator"
-  ],
-  "acceptable_supporting_activities": [
-    "Read relevant papers",
-    "Edit figures",
-    "Use the terminal to run experiments"
-  ]
-}
-```
+The **working day** runs from the start of the first planned unit (or the moment planning finishes, if earlier) to the end of the last planned unit, unless the user ends the day early.
 
-Goal requirements:
-
-- The primary goal must be non-empty.
-- The app may ask the local LLM to make a vague goal more concrete.
-- The user may retain the vague goal if desired.
-- Goal completion is manually confirmed.
-- Chat may propose updating or completing a goal, but persistent changes require confirmation.
-- Goals are editable during the day.
-- Historical events preserve the goal context active when they occurred.
-
----
-
-# 6. Activity taxonomy
-
-Use two dimensions: state and category.
-
-## 6.1 Activity state
-
-```swift
-enum ActivityState {
-    case onTask
-    case productiveOffTask
-    case distracted
-    case breakTime
-    case idle
-    case uncertain
-    case protected
-}
-```
-
-Definitions:
-
-- `onTask`: directly relevant to the active daily goal.
-- `productiveOffTask`: plausibly useful work but not relevant to the declared goals.
-- `distracted`: entertainment, avoidance, or unrelated activity.
-- `breakTime`: monitoring explicitly paused.
-- `idle`: no meaningful input for the configured idle threshold.
-- `uncertain`: insufficient evidence.
-- `protected`: observation skipped because a protected app/domain was active.
-
-## 6.2 Activity category
-
-```swift
-enum ActivityCategory {
-    case work
-    case administration
-    case communication
-    case game
-    case porn
-    case socialMedia
-    case video
-    case manga
-    case generalBrowsing
-    case system
-    case other
-}
-```
-
-Example result:
-
-```json
-{
-  "state": "distracted",
-  "category": "game",
-  "confidence": 1.0,
-  "goal_relevance": 0.0,
-  "source": "application_rule",
-  "reason": "A user-blacklisted game is foregrounded during monitoring."
-}
-```
-
----
-
-# 7. Observation pipeline
-
-Use a sensor cascade. Do not send every observation to the VLM.
-
-## 7.1 Metadata sampling
-
-Sample approximately every 10 seconds while monitoring is active:
-
-- foreground application name;
-- application bundle identifier;
-- process identifier;
-- foreground window title, if available;
-- active Vivaldi tab URL, domain, title, and tab ID;
-- keyboard/mouse idle duration;
-- current monitoring and goal state;
-- whether the app/tab changed since the previous sample.
-
-Do not record:
-
-- actual key values;
-- click coordinates unless later needed;
-- clipboard contents;
-- audio;
-- camera data.
-
-Input activity is only used to determine idle state.
-
-Default idle threshold:
-
-```text
-5 minutes
-```
-
-Make the threshold configurable.
-
-## 7.2 Screenshot sampling
-
-Capture all connected displays:
-
-- approximately once every 60 seconds during active use;
-- after an ambiguous app or tab transition;
-- when checking whether distraction has ended;
-- when metadata and the previous classification conflict.
-
-Use ScreenCaptureKit.
-
-Requirements:
-
-- capture into memory only;
-- downscale before inference;
-- preserve enough resolution for page-content understanding;
-- create an in-memory montage of all displays if supported by the VLM;
-- never use temporary files;
-- release image buffers after inference;
-- do not include image bytes in logs;
-- allow only one VLM job at a time;
-- use a latest-observation-wins queue;
-- attach observation IDs and timestamps;
-- ignore a stale result if the active app/tab has materially changed.
-
-Suggested maximum montage size:
-
-```text
-2048 pixels on the longest side
-```
-
-Make this configurable in developer settings.
-
-## 7.3 Protected contexts
-
-Provide configurable protected app and domain rules.
-
-Initial protected application suggestions:
-
-- password managers;
-- Keychain Access;
-- banking applications if explicitly added;
-- other user-defined applications.
-
-When a protected context is foregrounded:
-
-- do not capture a screenshot;
-- do not persist window title or URL;
-- record only a `protected` interval and app bundle identifier if permitted;
-- do not intervene based on page content.
-
-Explicit blacklists override protection only if the user deliberately creates a conflicting rule and confirms it.
-
----
-
-# 8. Rule engine
-
-Deterministic rules take precedence over model judgment.
-
-## 8.1 Rule types
-
-Support:
-
-```text
-APPLICATION_BLACKLIST
-DOMAIN_BLACKLIST
-URL_KEYWORD_BLACKLIST
-TITLE_KEYWORD_BLACKLIST
-APPLICATION_ALLOWLIST
-DOMAIN_ALLOWLIST
-PROTECTED_APPLICATION
-PROTECTED_DOMAIN
-```
-
-Each rule contains:
+## 4.2 Work units
 
 ```json
 {
   "id": "uuid",
-  "type": "DOMAIN_BLACKLIST",
-  "pattern": "example.com",
-  "match_mode": "exact_or_subdomain",
-  "category": "porn",
-  "enabled": true,
-  "auto_close": true,
-  "created_at": "timestamp"
+  "plan_id": "uuid",
+  "position": 2,
+  "title": "Related work section",
+  "goal": "Write the related-work paragraphs for the first 3 papers",
+  "first_step": "Open paper.tex at \\section{Related Work} and write one sentence on Smith 2024",
+  "kind": "deep",
+  "planned_start": "2026-12-16T10:00:00-08:00",
+  "planned_minutes": 50,
+  "break_minutes": 10,
+  "estimated_units": 1,
+  "allowed_apps": [],
+  "status": "planned",
+  "actual_start": null,
+  "actual_end": null,
+  "checkin": null,
+  "checkin_note": null,
+  "calendar_event_id": null
 }
 ```
 
-Keyword matching should be case-insensitive.
+- `kind`: `deep` (default 50 min work / 10 min break) or `shallow` (default 25 / 5). Both configurable.
+- `status`: `planned`, `active`, `done`, `partial`, `not_done`, `skipped`, `missed`.
+- `checkin`: `done`, `partly`, `not` (set at unit end).
+- `allowed_apps`: per-unit exceptions declared at planning time, such as "this unit needs Chrome" (§7.3).
+- The active unit's `goal` and `first_step` are the goal context for classification, cards, and roasts. They replace v1's single daily primary goal.
 
-Support exact, substring, and regular-expression matching where relevant. Regular expressions must be validated before saving.
+## 4.3 Unit lifecycle
 
-## 8.2 Precedence
+1. **Call.** At `planned_start`, the buddy speaks ("Unit 3: related work. Starting now.") and a notification fires. The call shows `Start`, `Push 15 min`, `Skip` (skip requires a one-line reason).
+2. **Escalation if ignored.** No response after 2 minutes: persistent card. After 5 minutes: the unit auto-starts (the user can still skip).
+3. **Running.** Timer visible in the buddy window. Enforcement as §4.1. Timelapse records (§11).
+4. **End.** At `planned_minutes`, the check-in card asks "Did you do it?" with `Done` / `Partly` / `Not really` and an optional one-line note. The user may also extend by 10 minutes, at most twice, if they are mid-flow.
+5. **Break.** After check-in, the break starts (§8).
+6. **Missed / overrun units** are rescheduled into the remaining day without judgement. The planner (§6.5) re-flows the rest of the plan when asked, or automatically when a unit is skipped.
 
-Apply rules in this order:
+On-demand units: a global hotkey starts an ad-hoc unit with a one-line goal and default length, even with no plan.
 
-1. Explicit protected rule.
-2. Exact user allowlist rule.
-3. Exact user blacklist rule.
-4. Application blacklist.
-5. Domain/subdomain blacklist.
-6. URL/title keyword blacklist.
-7. General metadata heuristic.
-8. VLM/LLM classification.
-9. `uncertain` fallback.
+## 4.4 Escape hatches
 
-If a user creates contradictory rules, show the effective precedence in the rule editor.
-
-## 8.3 Default rules
-
-Do not hard-code an exhaustive pornography or entertainment database into source code.
-
-Provide:
-
-- a small editable starter list;
-- onboarding support to add applications and domains;
-- discovery UI for turning a recent activity into a rule.
-
-Games should normally be identified by bundle ID/process rule, not visual inference.
+- **Pause:** requires a typed reason, lasts at most 30 minutes, and appears prominently in the timeline and dashboard. Everything stops during pause.
+- **End day:** ends the working day early after a check-in for the active unit.
+- Force Quit always works. Overlays never block system shortcuts or Activity Monitor.
 
 ---
 
-# 9. Vivaldi extension
+# 5. Monitoring signals
 
-Implement a Chromium Manifest V3 extension compatible with Vivaldi.
+Carried over from v1, with these changes:
 
-## 9.1 Extension responsibilities
+- **Metadata sampling** (every ~10 s, plus on every app activation and Vivaldi tab change): foreground app, bundle ID, PID, window title (Accessibility), Vivaldi tab URL/domain/title/tab ID, input idle seconds. App activation must be event-driven via `NSWorkspace.didActivateApplicationNotification`, not only sampled, so OS-level blocking reacts in under a second.
+- **Last on-task context.** Whenever an observation during a unit classifies as `on_task`, store it as the unit's `last_on_task_context`: app bundle ID, window title, Vivaldi tab ID and URL if relevant, timestamp. This powers "where you left off" and "Back to it" (§7.5).
+- **Screenshots for classification** stay in memory and go only to the local vision model (§10).
+- **Timelapse frames** are a separate pipeline (§11) and are written to disk.
+- Heartbeats every 30 s and gap inference on relaunch stay as in v1.
 
-The extension must:
+---
 
-- observe active-tab changes;
-- observe navigation and title changes;
-- send active tab metadata to the native application;
-- retain the exact Vivaldi tab ID associated with an observation;
-- receive a close-tab command;
-- close only the specified tab;
-- report whether closure succeeded;
-- reconnect after service-worker suspension or native-host restart;
-- make no external network requests.
+# 6. Morning planning
 
-Metadata message:
+## 6.1 Trigger
+
+- The first unlock or wake of the day after a configurable `day_start` (default 06:00) opens the planning window.
+- If dismissed, the buddy asks again every 20 minutes until a plan exists or the user picks "No work today".
+- Planning can be reopened at any time to re-plan the rest of the day.
+
+## 6.2 Flow (capped at 5 minutes, with a visible timer)
+
+1. **Calendar context.** Read today's events from macOS Calendar (EventKit). Events not created by BodyDouble become `gap` blocks.
+2. **Brain dump.** One free-text box. "What needs to happen today?"
+3. **Proposal.** The planning model (§12) returns units: concrete goal, first step, kind, estimated units, and suggested order. It must push back on vague items by rewriting them concretely ("work on paper" → "Draft Methods §2.1: data collection, 3 paragraphs").
+4. **Edit.** The user reorders, edits text, changes kind or length, deletes, or adds units. Max units per day: configurable, default 8.
+5. **Schedule.** Units are packed into free time from now (or `day_start`) around calendar events, each followed by its break.
+6. **Commit.** Units are written to the chosen calendar (§6.6). The day state becomes `gap` until the first unit is called.
+
+## 6.3 Estimate calibration
+
+Record `estimated_units` vs actual (units consumed, check-in result) per unit `kind`. After 10 or more completed units, compute a per-kind multiplier and show it during planning: "You usually need 1.4× what you plan for deep work." Offer to pad automatically.
+
+## 6.4 Planning-as-procrastination guard
+
+- The 5-minute timer is visible. At 5 minutes, the buddy says "good enough, start unit 1".
+- Planning is blocked from adding units beyond the daily cap.
+
+## 6.5 Re-planning
+
+"Re-plan the rest of today" sends the remaining units, completed check-ins, and current time to the planning model, which returns a new schedule for the rest of the day. The user confirms before anything changes.
+
+## 6.6 Calendar
+
+- Use **EventKit**, not the Google Calendar API. The user adds their Google account in macOS System Settings → Internet Accounts. BodyDouble writes to whichever calendar the user selects in Settings, and macOS syncs it to Google. No OAuth and no network code in BodyDouble.
+- Unit events: title `🎯 <unit title>`, notes containing the goal and first step, and a `bodydouble://unit/<id>` URL.
+- Re-planning updates or deletes BodyDouble-created events only. It never touches other events.
+- Requires the Calendars permission (full access).
+
+---
+
+# 7. Feed blocking and the reminder card
+
+This is the core of the product.
+
+## 7.1 Feed rules
+
+New rule flag: `instant_block = true`. A rule with this flag is a **feed rule**. Default feed rules (editable in Settings → Blocklist):
+
+```text
+reddit.com          (exact_or_subdomain)
+news.ycombinator.com (exact_or_subdomain)
+x.com               (exact_or_subdomain)
+twitter.com         (exact_or_subdomain)
+```
+
+The Blocklist settings page lets the user add, remove, and disable feed rules, and shows recent attempts per rule. When the app sees a new domain repeatedly visited during drift (cycling between it and existing feed sites), it suggests adding it.
+
+## 7.2 Layer 1: Vivaldi extension (fastest)
+
+The extension holds the current feed rules and enforcement state locally (`chrome.storage.local`), so it keeps enforcing if the app or native host restarts.
+
+- On `chrome.webNavigation.onBeforeNavigate` (main frame) and on `chrome.tabs.onUpdated` with a URL change (single-page-app navigation), if enforcement is active and the URL matches a feed rule: close the tab immediately with `chrome.tabs.remove`.
+- When enforcement turns on, sweep all open tabs and close any that match.
+- **Read-after list.** If the closed URL is a specific item rather than a feed listing, save it to the read-after list before closing. Feed listings are: the site root, and paths matching configurable listing patterns (defaults: `/`, `/r/<name>/?`, `/news`, `/newest`, `/front`, `/home`, `/explore`, `/notifications`). Everything else (for example `/r/x/comments/...`, `/item?id=...`, `/<user>/status/...`) is an item and gets saved.
+- After closing, send `navigation_blocked` to the app, which shows the reminder card (§7.5).
+- Private windows: the setup docs must tell the user to enable the extension in private windows. Detection still falls back to Layer 3 if they don't.
+- If the app has not sent a state update for longer than the `enforcement_until` time, the extension stops enforcing (fail-open after the working day, fail-closed during it).
+
+## 7.3 Layer 2: other browsers (OS level)
+
+Every browser except Vivaldi is **off-limits** in day states `unit` and `break`.
+
+Default off-limits bundle IDs (editable):
+
+```text
+com.apple.Safari, com.apple.SafariTechnologyPreview,
+com.google.Chrome, com.google.Chrome.canary, com.google.Chrome.beta,
+company.thebrowser.Browser (Arc), company.thebrowser.dia,
+com.brave.Browser, com.microsoft.edgemac, org.mozilla.firefox,
+org.mozilla.firefoxdeveloperedition, com.operasoftware.Opera,
+app.zen-browser.zen, org.chromium.Chromium
+```
+
+Behavior on activation (event-driven, target under 1 second):
+
+1. First activation in a unit: hide the app (`NSRunningApplication.hide()`) and show the reminder card with "Vivaldi only during units".
+2. Second and later activations in the same unit: request normal termination of the app, then show the card. No force termination.
+3. A unit's `allowed_apps` overrides this for that unit only.
+
+## 7.4 Layer 3: titles and local vision (backstop)
+
+- **Title rules.** `TITLE_KEYWORD_BLACKLIST` rules with `instant_block` match window titles of any non-Vivaldi app (catches desktop wrappers and other browsers with a per-unit exception). On match: hide the app and show the card.
+- **Local vision classifier.** Runs on the existing sidecar/local OpenAI-compatible server (§10). Used during units for apps and pages not covered by rules. If it classifies the screen as a feed or entertainment with confidence ≥ 0.9, or two consecutive results ≥ 0.8, hide the foreground app (or close the Vivaldi tab if it is the active tab) and show the card.
+
+## 7.5 Reminder card
+
+A floating, non-modal panel centered on the active display. It must appear within 300 ms of the trigger with fallback text, then swap in the generated roast when it arrives.
+
+Contents:
+
+- **Unit goal** (large) and first step.
+- **Where you left off:** from `last_on_task_context`, for example "VS Code — paper.tex (2 min ago)" or "Vivaldi — Overleaf: Related Work".
+- **Roast line** (§12.2).
+- **`Back to it`** (primary, default button, Return key): activates the last on-task app, raises the matching window by title via Accessibility, and for a Vivaldi tab sends `activate_tab` to the extension.
+- **`Something's blocking me`**: opens the blocker flow (§7.6) immediately.
+- Strike count for this unit, in small text.
+
+The card closes on `Back to it`, on Escape (which counts as dismissed, not returned), or when an on-task observation arrives.
+
+## 7.6 Strikes and the blocker flow
+
+- A **strike** is any feed block or off-limits browser event during a unit. Strikes reset at each unit start.
+- Strikes 1–2: roast card.
+- Strike 3 and later: the card changes to the blocker card: "This bit is hard, isn't it? What's blocking you?"
+  - Quick chips: `Unclear what to do`, `Too big`, `Boring`, `Anxious about it`, `Tired`, plus a one-line text field.
+  - The chat model (§12) returns one smaller concrete next step, and optionally a proposed rewrite of the unit goal. The rewrite requires the user's confirmation.
+  - `Tired` offers to end the unit early and start the break.
+- Each strike is stored as an intervention with surface `block_card` or `blocker_card`.
+
+## 7.7 Off-goal, non-feed drift
+
+Activities that are not feeds but don't serve the unit goal (YouTube, unrelated docs, shopping) keep the v1 general-distraction path, retimed: buddy nudge at 60 s, reminder card at 3 min, then card repeats every 3 min. Never closed automatically. Productive-but-off-task keeps v1's gentle 5-minute nudge.
+
+## 7.8 v1 hard-distraction ladder
+
+The v1 game/porn escalation ladder (notification → overlay → modal → terminate/close after 7 minutes) stays in code and is still used for game rules. It is not the focus of v2 work. Feed rules never use it.
+
+---
+
+# 8. Breaks
+
+Breaks are restful and **away from the screen**. Breaks with no ending are the failure mode this product exists to prevent.
+
+- **Break overlay.** When a break starts, a full-screen, calm, dimmed overlay covers every display with a large countdown and a short suggestion (stand up, water, window, stretch). No feed access.
+- **DM exception.** The overlay has one button: `Reply to a message`. It lowers the overlay for 2 minutes and allows only messaging apps and domains (defaults: WeChat `com.tencent.xinWeChat`, Messenger desktop app, `messenger.com`, `facebook.com/messages` in Vivaldi; editable). Anything else foregrounded during the exception brings the overlay back.
+- **Feed rules and other-browser rules stay active during breaks.**
+- **Return call.** At break end, the overlay changes to "Unit N: <title>. Ready?" with the buddy calling it, then the unit lifecycle (§4.3) starts.
+- Break length comes from the unit (`break_minutes`). The user may end a break early (counts as normal) but may not extend it without a typed reason.
+- Lunch and long breaks are planned as `gap` blocks, not breaks.
+
+---
+
+# 9. Presence: buddy and agent panel
+
+## 9.1 2D buddy
+
+- A small, always-on-top, draggable, borderless window (default bottom-right). 2D only: SwiftUI shapes, sprite sheets, or Lottie-style vector animation. No SceneKit.
+- States, each with its own idle animation:
+
+```text
+working      (unit active, user on task: buddy "types" alongside)
+watching     (unit active, user idle or ambiguous)
+noticed      (drift detected: buddy looks at the user)
+cheering     (user came back after a card; quick celebration)
+break        (buddy also on break: stretching, drinking water)
+calling      (unit start / break end call)
+sleeping     (day state off)
+```
+
+- **Speech bubble:** all unit calls, nudges, and short roasts can be delivered through the bubble in addition to cards. Optional text-to-speech for calls (macOS `AVSpeechSynthesizer`), off by default.
+- Shows the current unit title and remaining time under the character.
+- Novelty: the buddy's lines come from the roast/text model with context, never a fixed small set. The character may have simple unlockable variations later (§17).
+- The existing SceneKit assistant viewer, Mixamo import, and VRM probe are removed or left unused (§16).
+
+## 9.2 Agent panel
+
+Shows Claude Code sessions working alongside the user. Seeing work happen is part of the body-double effect, and an agent waiting on review is real accountability.
+
+- **Source:** Claude Code hooks. A small script `scripts/claude-code-hook.sh` is registered for the hook events `SessionStart`, `UserPromptSubmit`, `Stop`, `Notification`, and `SessionEnd`. It writes one JSON line per event to the app over the existing Unix socket (or appends to `~/Library/Application Support/BodyDouble/agents.jsonl` if the app is down).
+- **Session state** derived from events: `working` (after `UserPromptSubmit` until `Stop`), `waiting_for_you` (after `Stop` or `Notification`), `idle` (no event for 30 min), `ended`.
+- **Display:** a collapsible panel attached to the buddy window. One row per session: project folder name, state dot, time in state.
+- **Use in copy:** roasts and calls may reference agent state ("2 agents are waiting on you, and you're on Hacker News").
+- `docs/setup.md` documents the hook configuration in `~/.claude/settings.json`.
+
+---
+
+# 10. Classification
+
+v1's decision order, rule engine, precedence, and confidence policy stay, with these changes:
+
+1. Determine day state (§4.1). If `off` or `paused`, record metadata only.
+2. Feed rules (§7.1) and off-limits browsers (§7.3) are checked first and act immediately, before any other classification.
+3. Then v1 rules (protected → allowlist → blacklist → keywords → heuristics).
+4. Ambiguous observations during a unit go to the **local** vision model. Its prompt gets the active unit's `goal` and `first_step` instead of the daily goal.
+5. Goal relevance is judged against the active unit, not a daily goal.
+6. Text-only goal-relevance judgement may use the local model or the Claude API with text metadata only (app, title, domain, unit goal). Screenshots never leave the machine.
+
+Classification output schema, validation, retry-once-then-uncertain, and stale-result suppression stay as in v1.
+
+---
+
+# 11. Timelapse
+
+- **Per unit.** Recording starts at unit start and stops at unit end. Recording pauses during breaks, pauses, and gaps.
+- **Capture.** Every 2 s (configurable): one frame of the main display (ScreenCaptureKit, downscaled to 1280 px wide) and, if the camera is enabled, one camera frame (AVFoundation) composited as a circular picture-in-picture in a corner.
+- **Encoding.** H.264 via `AVAssetWriter` at 30 fps playback, so a 50-minute unit becomes roughly 50 seconds. Files go to `~/Library/Application Support/BodyDouble/timelapse/YYYY-MM-DD/<unit-id>.mp4`.
+- **Drift markers.** Every card, strike, and return is stored with its timestamp. The player draws red ticks on the scrubber at strikes and green ticks at returns.
+- **Retention.** Delete recordings older than N days (default 30).
+- **Daily reel.** The dashboard can play all of today's units back to back.
+- **Camera presence (later).** The camera feed can later answer "is the user at the desk?" for break enforcement. Not in the MVP.
+- Camera is optional and toggleable. Requires the Camera permission.
+
+---
+
+# 12. Text AI (Claude API)
+
+## 12.1 Provider
+
+- Text features call the **Claude Messages API** over HTTPS from Swift. There is no official Swift SDK, so use `URLSession` against `POST https://api.anthropic.com/v1/messages` with a thin typed client.
+- **Credentials:** `ANTHROPIC_API_KEY` from the environment or the macOS Keychain (Settings → Models → API key).
+- **Model:** default `claude-opus-5-5` for every feature, configurable per feature in Settings.
+  - Opus 5.5 cannot disable thinking. Control latency with `output_config.effort`: `low` for roasts and buddy lines, `medium` for blocker responses and chat, `high` for planning and re-planning.
+  - Enable the server-side refusal fallback (`anthropic-beta: server-side-fallback-2026-07-01` with `"fallbacks": "default"`). Check `stop_reason` before reading content.
+- **Structured output:** use `output_config.format` with a JSON schema for every feature that returns structured data (planning, roasts, blocker responses, summaries). No assistant prefill (rejected by current models).
+- **Fallbacks:** every feature has a deterministic fallback (templates, or "planning unavailable, enter units manually"). The card never waits for the network.
+- The existing local text-model path (`openai-compatible` sidecar) remains a selectable provider for offline use.
+
+## 12.2 Roasts
+
+Input:
 
 ```json
 {
-  "type": "active_tab_changed",
+  "unit_goal": "Write the related-work paragraphs for the first 3 papers",
+  "first_step": "Open paper.tex ...",
+  "minutes_into_unit": 22,
+  "minutes_left": 28,
+  "strike_number": 2,
+  "attempted": "news.ycombinator.com",
+  "time_of_day": "16:12",
+  "units_done_today": 2,
+  "units_planned_today": 6,
+  "agents_waiting": 2,
+  "roast_intensity": 2,
+  "coaching_prompt": "...",
+  "recent_lines_to_avoid": ["..."]
+}
+```
+
+Output (same schema as v1 `InterventionMessage`): `title` ≤ 60 chars, `message` ≤ 200 chars, `suggested_next_action` ≤ 160 chars. No URLs, no markdown.
+
+- `roast_intensity` 1–3 (Settings). The user likes being roasted. Level 3 allows founder-ego jabs ("this is why you're not a billionaire founder yet").
+- Must reference specifics (unit goal, time, strike number, agents) so lines never repeat. Keep the last 20 lines in `recent_lines_to_avoid`.
+- Pre-generate: when a unit starts, request 3 roasts for that unit in the background, so a strike shows a model-written line instantly. Regenerate as they are used.
+- Fallback template bank: at least 20 templates with slots for goal, site, minutes, strike number.
+
+## 12.3 Blocker responses
+
+Input: unit goal, first step, chip and/or text, minutes into unit, strikes, last on-task context. Output: `next_step` (≤ 160 chars), `encouragement` (≤ 160 chars), optional `proposed_goal_rewrite`. Tone: warm and practical, no roasting.
+
+## 12.4 Planning
+
+Input: brain dump, today's calendar events, current time, `day_start`/end preferences, estimate multipliers, unit defaults. Output: ordered list of units (`title`, `goal`, `first_step`, `kind`, `estimated_units`) plus `questions` (at most 2) when something is too vague to make concrete.
+
+## 12.5 Chat and summaries
+
+v1 chat (grounded read tools, confirmation-gated write proposals) and daily/weekly summaries stay, moved to the Claude API provider. New read tools: `get_today_plan()`, `get_unit(id)`, `get_strikes(range)`, `get_estimate_accuracy(range)`. New write proposals: `propose_unit_change(...)`, `propose_replan(...)`, `propose_blocklist_rule(...)`.
+
+---
+
+# 13. Return-to-task and metrics
+
+- **Time to return** (headline metric): seconds from a reminder card appearing to the first `on_task` observation in the unit context. Stored per strike.
+- The v1 15-minute return verification stays as "subsequent focus" for the dashboard.
+
+## 13.1 Dashboard (Today)
+
+- Units: planned, done, partly, not done, skipped (with titles and check-in notes).
+- Focused minutes inside units.
+- **Median time to return**, with a trend vs the last 7 days.
+- Strikes: count, by site or app, by hour.
+- Estimate accuracy by unit kind.
+- Read-after list (safe to open once the day is over).
+- Timelapse reel with drift markers.
+- Generated daily summary.
+
+## 13.2 Week
+
+Units done/planned per day, median time to return per day, strikes per day, top attempted sites, estimate multiplier trend, weekly summary.
+
+The v1 productivity score stays available but is no longer the headline. Language stays non-causal ("cards were followed by a return within 60 s in 9 of 12 strikes").
+
+---
+
+# 14. Native messaging protocol changes
+
+Existing messages (`active_tab_changed`, `close_tab`, `close_tab_result`) stay. New messages, protocol version stays 1 with additive types:
+
+App → extension:
+
+```json
+{
+  "type": "enforcement_state",
+  "protocol_version": 1,
+  "active": true,
+  "day_state": "unit",
+  "enforcement_until": "2026-12-16T18:30:00-08:00",
+  "feed_rules": [{ "id": "uuid", "pattern": "reddit.com", "match_mode": "exact_or_subdomain" }],
+  "listing_patterns": ["/", "/r/[^/]+/?", "/news", "/newest", "/home", "/explore"],
+  "allowed_domains": ["messenger.com"]
+}
+```
+
+```json
+{ "type": "activate_tab", "protocol_version": 1, "command_id": "uuid", "tab_id": 123, "window_id": 42 }
+```
+
+Extension → app:
+
+```json
+{
+  "type": "navigation_blocked",
   "protocol_version": 1,
   "timestamp": "ISO-8601",
-  "window_id": 42,
   "tab_id": 123,
-  "url": "https://example.com/path",
-  "domain": "example.com",
-  "title": "Page title",
+  "window_id": 42,
+  "url": "https://news.ycombinator.com/item?id=1",
+  "domain": "news.ycombinator.com",
+  "rule_id": "uuid",
+  "saved_to_read_after": true,
   "incognito": false
 }
 ```
 
-Close command:
-
 ```json
-{
-  "type": "close_tab",
-  "protocol_version": 1,
-  "command_id": "uuid",
-  "tab_id": 123,
-  "expected_domain": "example.com"
-}
+{ "type": "activate_tab_result", "protocol_version": 1, "command_id": "uuid", "success": true, "error": null }
 ```
 
-Response:
+The extension sends `hello` with its version on connect. The app replies with `enforcement_state`. The app re-sends `enforcement_state` on every day-state change and rule change.
 
-```json
-{
-  "type": "close_tab_result",
-  "protocol_version": 1,
-  "command_id": "uuid",
-  "success": true,
-  "error": null
-}
-```
-
-Before closing, verify that the tab still exists. If its domain has changed, do not close it unless the new domain also matches the active distraction episode.
-
-## 9.2 Native messaging
-
-Use Chromium Native Messaging rather than a publicly listening localhost HTTP service.
-
-Architecture:
-
-```text
-Vivaldi extension
-    ↕ Native Messaging over stdin/stdout
-Native messaging relay executable
-    ↕ Unix domain socket
-Swift application
-```
-
-Requirements:
-
-- extension ID must be allowlisted in the native-host manifest;
-- Unix socket must live under the user’s Application Support directory;
-- socket permissions must be user-only;
-- use framed messages;
-- support app and extension reconnects;
-- validate protocol version and message schema;
-- do not log full sensitive URLs unless normal event persistence is enabled.
-
-The setup script must install the native-host manifest in the location used by Vivaldi on macOS. Because Vivaldi installation paths may vary, detect and verify the expected path during setup.
+Manifest permission additions: `webNavigation`, `storage`.
 
 ---
 
-# 10. Classification system
+# 15. Data model changes
 
-## 10.1 Decision order
-
-For each observation:
-
-1. Determine monitoring, pause, idle, and protected state.
-2. Apply deterministic rules.
-3. Reuse the previous classification if context is unchanged and still fresh.
-4. Use metadata heuristics.
-5. Invoke the VLM for visually ambiguous content.
-6. Optionally invoke the text LLM to judge goal relevance using:
-   - goal context;
-   - app/domain/title;
-   - VLM description;
-   - recent activity context.
-7. Validate structured output.
-8. Aggregate classifications over time.
-9. Pass the result to the policy engine.
-
-The model must not directly decide whether to terminate an app or close a tab.
-
-## 10.2 Classification output
-
-Use a strict schema:
-
-```json
-{
-  "state": "on_task",
-  "category": "work",
-  "confidence": 0.91,
-  "goal_relevance": 0.88,
-  "reason": "The visible document is a Methods section and the daily goal is to finish the Methods draft.",
-  "visible_activity_summary": "Editing a scientific manuscript in a document editor.",
-  "sensitive_content_detected": false
-}
-```
-
-Constraints:
-
-- `confidence`: float from 0 to 1.
-- `goal_relevance`: float from 0 to 1.
-- `reason`: at most 300 characters.
-- No markdown.
-- No commands.
-- No intervention recommendations.
-
-Validate output against a JSON schema. If invalid:
-
-1. retry once with an error-correction prompt;
-2. if still invalid, return `uncertain`;
-3. never crash the monitoring loop.
-
-## 10.3 Confidence policy
-
-False positives are more costly than false negatives.
-
-Default thresholds:
+New tables (SQLite, versioned migrations, as v1):
 
 ```text
-Deterministic exact blacklist: 1.00
-VLM high-confidence distraction: >= 0.90
-General VLM distraction: >= 0.80 with repeated confirmation
-On-task classification: >= 0.70
-Below threshold: uncertain
+daily_plans          id, date, brain_dump, created_at, committed_at, ended_at, end_reason
+work_units           (fields in §4.2) + last_on_task_context JSON, strikes INTEGER
+breaks               id, unit_id, started_at, planned_end, ended_at, ended_early, dm_exceptions INTEGER
+strikes              id, unit_id, at, source (extension|browser_app|title|vision), target (domain or bundle id),
+                     rule_id, card_shown_at, returned_at, time_to_return_seconds, outcome (returned|dismissed|blocker)
+blocker_responses    id, strike_id, chip, text, next_step, encouragement, proposed_goal_rewrite, accepted
+read_after           id, url, title, domain, saved_at, opened_at
+timelapse_recordings id, unit_id, path, started_at, ended_at, frame_interval_s, has_camera, deleted_at
+agent_sessions       id, session_id, project_path, state, state_since, last_event_at
+day_state_log        id, at, state, reason
+pauses               id, started_at, ended_at, reason
 ```
 
-For VLM-only porn/game detection, require either:
+Changes:
 
-- one classification at confidence `>= 0.95`; or
-- two positive observations within 45 seconds at confidence `>= 0.85`.
-
-For general browsing distraction, require sustained evidence for at least 60 seconds.
+- `rules`: add `instant_block BOOLEAN DEFAULT 0`.
+- `activity_events`: add `unit_id`, `day_state`.
+- `interventions`: add `unit_id`, `strike_id`; new surfaces `block_card`, `blocker_card`, `unit_call`, `checkin`, `break_overlay`, `buddy_bubble`.
+- `goals`: keep for v1 compatibility. New code reads unit goals.
 
 ---
 
-# 11. Distraction episodes
+# 16. Removals and deferrals from v1
 
-Create an episode when distraction becomes confirmed.
+Remove from the build (keep in git history):
 
-Episode fields:
+- SceneKit assistant viewer, Mixamo import, and the VRM asset probe (`AssistantViewer.swift`, `VRMAssetProbe.swift` and its tests).
+- Transformers (PyTorch) inference backend and its benchmark work. Keep MLX and the local OpenAI-compatible server path.
 
-```json
-{
-  "id": "uuid",
-  "started_at": "timestamp",
-  "confirmed_at": "timestamp",
-  "ended_at": null,
-  "state": "active",
-  "category": "game",
-  "trigger_source": "application_rule",
-  "app_bundle_id": "com.example.game",
-  "browser_tab_id": null,
-  "domain": null,
-  "highest_intervention_stage": 0,
-  "time_to_return_seconds": null,
-  "subsequent_focus_duration_seconds": null,
-  "outcome": null
-}
-```
+Defer indefinitely:
 
-Episode outcomes:
+- Developer ID signing, notarization, stapling.
+- GRDB migration (the hand-written SQLite store is fine).
 
-```text
-returned_to_task
-still_distracted
-took_break
-classification_corrected
-app_or_tab_closed
-monitoring_stopped
-unknown
-```
+Keep but deprioritize:
 
-If a terminated game or closed domain is reopened during the same unresolved episode, immediately resume at the highest reached escalation stage.
-
-An episode ends when:
-
-- a successful 15-minute return is verified;
-- the user marks the classification incorrect;
-- monitoring is paused or stopped;
-- the work period ends;
-- the episode times out after a configurable long interval;
-- the outcome becomes otherwise known.
+- Games/porn escalation ladder and app termination policy (reused by §7.3 for browsers, with normal termination only).
+- v1 productivity score with LLM adjustment.
 
 ---
 
-# 12. Intervention policy
+# 17. Later (post-MVP)
 
-Policy logic must be deterministic application code. The LLM generates wording only.
-
-## 12.1 Games and porn
-
-For high-confidence game or porn activity:
-
-| Time from confirmed distraction | Action |
-|---:|---|
-| 0 minutes | Firm notification |
-| 1 minute | Stronger notification |
-| 3 minutes | Persistent visual overlay |
-| 5 minutes | Modal intervention with chat option |
-| 7 minutes | Terminate game or close exact blacklisted Vivaldi tab |
-
-## 12.2 General distraction
-
-| Sustained duration | Action |
-|---:|---|
-| 60–90 seconds | Firm notification |
-| 3 minutes | Stronger intervention |
-| 5 minutes | Persistent overlay |
-| 8 minutes | Modal/chat intervention |
-
-General browsing must not be closed automatically unless an explicit blacklist rule matched.
-
-## 12.3 Productive but off-task
-
-After five sustained minutes, display a gentle notification:
-
-> This looks productive, but it does not appear connected to today’s primary goal. Continue intentionally or return to the goal?
-
-Never automatically close productive applications.
-
-## 12.4 Modal choices
-
-Provide:
-
-```text
-Return to goal
-Take tracked break
-This classification is wrong
-Talk it through
-```
-
-Behavior:
-
-- `Return to goal`: dismiss the modal and begin observing for actual return.
-- `Take tracked break`: pause monitoring and record a break.
-- `This classification is wrong`: open correction UI and end the episode as corrected.
-- `Talk it through`: open the chat interface with the episode context.
-
-A button click is not itself evidence of successful return.
-
-## 12.5 Visual escalation
-
-Allowed:
-
-- standard macOS notification;
-- persistent notification where feasible;
-- Dock bounce;
-- static red/orange border around each display;
-- dimming overlay;
-- slow non-flashing visual pulse;
-- persistent modal.
-
-Forbidden:
-
-- rapid flashing;
-- strobing;
-- rapidly alternating luminance;
-- seizure-risk visual patterns.
-
-Overlays must not prevent Force Quit, system shortcuts, or access to Activity Monitor.
-
-## 12.6 Automatic app termination
-
-Only terminate applications covered by an explicit application blacklist rule with `auto_close = true`.
-
-At the termination stage:
-
-1. Verify the same bundle ID/process remains active.
-2. Request normal termination.
-3. Wait a short period, such as three seconds.
-4. If still running and the rule permits forced termination, call forced termination.
-5. Record the result.
-6. Never terminate the BodyDouble app, Finder, System Settings, terminal applications, IDEs, document editors, or unspecified software.
-
-The user accepts potential game-state loss, but automatic termination must remain explicitly rule-driven.
-
-## 12.7 Automatic browser-tab closure
-
-Only close a tab if:
-
-- the active episode came from an explicit blacklist match;
-- the stored tab ID still exists;
-- the tab still matches the expected domain/rule;
-- `auto_close = true`.
-
-Never terminate the entire Vivaldi application in v1.
+- **Gamification** designed against novelty decay: rewards for fast returns rather than unbroken streaks, buddy variations that unlock with focused time, "seasons" that change mechanics every few weeks.
+- **Stuck detection:** in a unit, if input stalls for N minutes on a work document (not reading), or the user oscillates between windows without producing input, the buddy asks the blocker question proactively.
+- **Camera presence** for break enforcement ("you're still at the desk").
+- **Hosts-file or PF-based blocking** of feed domains during the working day as a last layer against unknown browsers.
+- **Ambient mode:** outside a plan, detect feed cycling and offer to start a 15-minute unit.
 
 ---
 
-# 13. Intervention text generation
+# 18. Reliability
 
-## 13.1 Personalization settings
+v1 requirements stay: monitoring continues if the extension disconnects, the vision model crashes, a model response is invalid, capture fails, a permission is revoked, notifications are off, or the database is busy. Additional:
 
-Provide an editable coaching prompt:
+- Claude API failure or timeout never delays a card or call. Fallback text is shown first.
+- The extension enforces from cached state while the app is unreachable (§7.2).
+- Timelapse failure never affects enforcement.
+- EventKit failure leaves the plan intact locally and shows a warning.
 
-```text
-Be supportive but firm. Call out avoidance directly. Do not over-explain.
-Prefer a concrete next action. You may explicitly mention porn, wanking,
-games, anxiety, overwhelm, or cheap dopamine.
-```
-
-Also support editable example messages.
-
-The user may customize this without a prohibited-topic list in v1.
-
-## 13.2 Generation input
-
-```json
-{
-  "primary_goal": "Finish the Methods draft",
-  "secondary_goals": [],
-  "detected_activity": "League of Legends",
-  "category": "game",
-  "episode_duration_seconds": 185,
-  "intervention_stage": 3,
-  "recent_activity": [
-    "Edited manuscript for 12 minutes",
-    "Opened League of Legends"
-  ],
-  "coaching_prompt": "...",
-  "example_messages": [
-    "This is avoidance. Close it before five minutes becomes two hours.",
-    "You do not need to feel ready. Do the smallest next step."
-  ],
-  "recent_interventions_to_avoid_repeating": []
-}
-```
-
-## 13.3 Output schema
-
-```json
-{
-  "title": "Stop avoiding it",
-  "message": "League is postponing the anxiety, not solving it. Close it and write one bad Methods paragraph.",
-  "suggested_next_action": "Open the Methods document and write one paragraph."
-}
-```
-
-Limits:
-
-- title: at most 60 characters;
-- message: at most 300 characters;
-- next action: at most 160 characters;
-- no markdown;
-- no URLs;
-- no fabricated facts;
-- no operational commands.
-
-If generation fails or exceeds the latency budget, use a deterministic fallback template.
-
-The generated message must never control escalation or application termination.
+Required permissions: Accessibility, Screen Recording, Notifications, Calendars, Camera (optional). The Automation (Apple Events) permission is not required.
 
 ---
 
-# 14. Return-to-task verification
+# 19. Testing
 
-A return is successful when:
-
-1. goal-relevant activity begins within five minutes of an intervention; and
-2. at least 12 of the next 15 one-minute intervals are classified `onTask`; and
-3. no game or porn activity occurs during that interval.
-
-Rules:
-
-- idle intervals do not count as on-task;
-- brief system navigation does not reset progress;
-- uncertain intervals count neither positively nor negatively unless they dominate;
-- a renewed hard distraction returns the episode to escalation;
-- store time to initial return;
-- continue measuring the subsequent focus duration beyond 15 minutes.
-
-Fields:
-
-```text
-time_to_return_seconds
-verified_return_at
-subsequent_focus_duration_seconds
-return_confidence
-```
+- **Unit tests** (deterministic, with mock clocks):
+  - day-state transitions
+  - unit lifecycle (call, push, skip, auto-start, end, extend)
+  - strike counting and reset
+  - blocker threshold
+  - listing-vs-item URL classification
+  - off-limits browser policy (hide, then terminate, per-unit exceptions)
+  - break DM exception
+  - time-to-return calculation
+  - estimate multiplier
+  - plan packing around calendar events
+- **Extension tests** (`node --test`):
+  - rule matching
+  - listing patterns
+  - enforcement-state caching and `enforcement_until` expiry
+  - read-after saving
+  - sweep on activation
+- **Integration:** native-host round trip for `enforcement_state`, `navigation_blocked`, `activate_tab`.
+- **Manual end-to-end:** the §2 scenario with shortened durations (2-minute units, 1-minute breaks) via a developer setting.
 
 ---
 
-# 15. Local chat
+# 20. Coding-agent directive
 
-## 15.1 Supported capabilities
-
-Chat may:
-
-- discuss current goals;
-- break overwhelming work into a smaller next action;
-- explain why an intervention happened;
-- inspect activity history;
-- summarize distraction patterns;
-- inspect intervention outcomes;
-- propose goal changes;
-- propose new rules;
-- propose personalization changes;
-- generate daily or weekly reflections.
-
-Chat must request explicit confirmation before:
-
-- changing persistent goals;
-- marking a goal complete;
-- adding or removing rules;
-- changing schedules;
-- changing coaching settings;
-- deleting data.
-
-## 15.2 Grounding tools
-
-Do not place the entire database directly into the prompt. Implement structured local tools:
-
-```text
-get_current_goals()
-get_today_summary()
-get_activity_between(start, end)
-get_recent_distraction_episodes(limit)
-get_intervention_outcomes(range)
-get_rules()
-propose_goal_update(...)
-propose_rule(...)
-```
-
-Read-only tools may execute automatically. Write tools return a proposal requiring UI confirmation.
-
-## 15.3 Psychological language
-
-The chat model may discuss behavioral patterns but must distinguish observations from hypotheses.
-
-Good:
-
-> You opened League three times shortly after switching to the Results document. That may indicate avoidance around that task.
-
-Avoid presenting an unverifiable causal claim as fact.
-
-## 15.4 Chat retention
-
-Store chat sessions and messages indefinitely until manually deleted.
-
-Each message stores:
-
-- timestamp;
-- role;
-- text;
-- related episode ID, if any;
-- related goal ID, if any;
-- tool calls and results;
-- model identifier.
-
----
-
-# 16. Dashboard and reporting
-
-## 16.1 Daily dashboard
-
-Show:
-
-- primary and secondary goals;
-- goal completion;
-- on-task time;
-- productive-off-task time;
-- distracted time;
-- idle time;
-- paused time;
-- unmonitored time during scheduled periods;
-- distraction time by category;
-- number of distraction episodes;
-- median episode duration;
-- number of interventions;
-- successful returns;
-- median time to return;
-- focus duration following interventions;
-- daily productivity score;
-- generated daily summary.
-
-Include a timeline that shows classified intervals without screenshot thumbnails.
-
-## 16.2 Weekly dashboard
-
-Show:
-
-- daily scores;
-- goal completion by day;
-- focused time by day;
-- distraction time by category;
-- episode count and duration trends;
-- intervention success rate;
-- most common distracting applications/domains;
-- weekly local-LLM summary.
-
-Avoid claiming causal efficacy. Use language such as:
-
-> “Firm notifications were followed by a return within five minutes in 4 of 7 episodes.”
-
-Not:
-
-> “Firm notifications caused four successful returns.”
-
-## 16.3 Corrections
-
-From the timeline or “Why was I interrupted?” view, allow:
-
-- state correction;
-- category correction;
-- create an allowlist rule;
-- create a blacklist rule;
-- dismiss without creating a rule.
-
-Preserve both original and corrected classifications.
-
-Corrections may be used as future prompt examples but must not trigger model fine-tuning in v1.
-
----
-
-# 17. Productivity score
-
-Calculate an objective base score:
-
-```text
-activity_score =
-    100 × (
-        on_task_minutes
-        + 0.4 × productive_off_task_minutes
-    ) / (
-        on_task_minutes
-        + productive_off_task_minutes
-        + distracted_minutes
-    )
-```
-
-If the denominator is zero, display no score.
-
-Calculate:
-
-```text
-base_score =
-    0.70 × activity_score
-    + 0.30 × goal_completion_percentage
-```
-
-Then permit an optional LLM adjustment:
-
-```text
-final_score = clamp(base_score + adjustment, 0, 100)
-adjustment ∈ [-5, +5]
-```
-
-The adjustment must include a short reason.
-
-Example:
-
-```json
-{
-  "base_score": 74,
-  "adjustment": -3,
-  "final_score": 71,
-  "reason": "Focused time was reasonable, but the primary goal remained incomplete and two distraction episodes lasted over 30 minutes."
-}
-```
-
-The adjustment is not random noise. It is a bounded holistic judgment based on structured daily data.
-
-Requirements:
-
-- show base and adjustment separately;
-- store the adjustment and model version;
-- generate it at most once automatically per day;
-- allow explicit regeneration;
-- exclude idle, pause, break, and unmonitored time from the denominator;
-- display those excluded times separately to prevent concealment.
-
----
-
-# 18. UI specification
-
-## 18.1 Menu-bar popover
-
-Show:
-
-- monitoring status;
-- current work window;
-- current primary goal;
-- current activity classification;
-- today’s focused and distracted time;
-- current episode and escalation stage;
-- buttons:
-  - `Open dashboard`
-  - `Open chat`
-  - `Edit goals`
-  - `Pause`
-  - `Resume`
-  - `Settings`
-  - `Quit`
-
-## 18.2 Goal prompt
-
-At the start of a work period:
-
-- focus the primary-goal text field;
-- allow secondary goals;
-- allow acceptable supporting activities;
-- include `Start monitoring`;
-- do not provide a permanent “skip” action;
-- dismissal should cause another prompt after a configurable interval.
-
-Hard blacklists continue operating while the prompt is outstanding.
-
-## 18.3 Dashboard window
-
-Tabs:
-
-```text
-Today
-Week
-Timeline
-Goals
-Chat
-```
-
-## 18.4 Settings window
-
-Sections:
-
-```text
-Schedule
-Monitoring
-Distraction Rules
-Protected Contexts
-Interventions
-Coaching Prompt
-Models
-Privacy and Data
-Vivaldi Extension
-Developer
-```
-
-## 18.5 “Why?” view
-
-For each intervention, show:
-
-```text
-Detected activity
-State and category
-Rule or model source
-Confidence
-Goal active at the time
-Evidence used
-Escalation reason
-Correction controls
-```
-
-Never show a screenshot because screenshots are not retained.
-
----
-
-# 19. Data model
-
-Use SQLite through GRDB.
-
-Minimum tables:
-
-```text
-settings
-schedules
-goals
-goal_supporting_activities
-activity_events
-activity_intervals
-classification_corrections
-rules
-distraction_episodes
-interventions
-return_observations
-chat_sessions
-chat_messages
-daily_summaries
-weekly_summaries
-heartbeats
-model_registry
-model_runs
-```
-
-## 19.1 Important columns
-
-### `activity_events`
-
-```text
-id UUID PRIMARY KEY
-observed_at TIMESTAMP
-app_name TEXT
-app_bundle_id TEXT
-process_id INTEGER
-window_title TEXT NULL
-browser_tab_id INTEGER NULL
-url TEXT NULL
-domain TEXT NULL
-page_title TEXT NULL
-idle_seconds REAL
-state TEXT
-category TEXT
-confidence REAL
-goal_relevance REAL
-classification_source TEXT
-reason TEXT
-goal_id UUID NULL
-episode_id UUID NULL
-was_corrected BOOLEAN
-created_at TIMESTAMP
-```
-
-### `interventions`
-
-```text
-id UUID PRIMARY KEY
-episode_id UUID
-created_at TIMESTAMP
-stage INTEGER
-surface TEXT
-title TEXT
-message TEXT
-suggested_next_action TEXT NULL
-model_id TEXT NULL
-delivery_success BOOLEAN
-user_action TEXT NULL
-```
-
-### `heartbeats`
-
-```text
-id INTEGER PRIMARY KEY
-timestamp TIMESTAMP
-monitoring_state TEXT
-schedule_active BOOLEAN
-```
-
-Write a heartbeat every 30 seconds while the app runs. On relaunch, infer gaps.
-
-Database migrations must be versioned and tested.
-
----
-
-# 20. Local inference architecture
-
-## 20.1 Components
-
-Use two replaceable model interfaces:
-
-```python
-class VisionClassifier:
-    async def classify_screenshot(
-        image_bytes: bytes,
-        metadata: ObservationMetadata,
-        goals: GoalContext,
-    ) -> ClassificationResult: ...
-
-class TextCoach:
-    async def generate_intervention(
-        context: InterventionContext,
-    ) -> InterventionMessage: ...
-
-    async def chat(
-        messages: list[ChatMessage],
-        tools: list[ToolDefinition],
-    ) -> ChatResponse: ...
-```
-
-A single multimodal model may implement both interfaces, but the architecture must permit separate models.
-
-## 20.2 Initial runtime
-
-For the personal MVP:
-
-- Python sidecar;
-- MLX / MLX-LM / MLX-VLM;
-- app-managed Python environment under Application Support or a documented development environment;
-- Unix domain socket IPC;
-- no TCP listener;
-- one model operation at a time per model;
-- cancellation or stale-result suppression.
-
-The app should detect sidecar failure, restart it a limited number of times, and fall back to deterministic rules.
-
-## 20.3 IPC framing
-
-Use length-prefixed messages over a Unix domain socket.
-
-Control messages use JSON. Image requests use:
-
-```text
-4-byte header length
-JSON header
-8-byte image length
-raw image bytes
-```
-
-The response is length-prefixed JSON.
-
-Include:
-
-- protocol version;
-- request ID;
-- observation ID;
-- operation;
-- timeout;
-- model identifier.
-
-Never encode screenshots in JSON/base64 unless needed for initial debugging.
-
-## 20.4 Model setup
-
-Provide a setup workflow that:
-
-1. lists configured candidate models;
-2. explicitly asks the user to download;
-3. displays disk and memory requirements;
-4. downloads weights;
-5. records local paths;
-6. verifies model load;
-7. runs a basic benchmark;
-8. switches runtime into offline mode.
-
-Candidate defaults may include an MLX-compatible approximately 7B vision-language instruct model and a 7B text instruct model. Model IDs must be configurable rather than deeply hard-coded.
-
-A reasonable initial benchmark target is an MLX-converted Qwen2.5-VL 7B-class model for vision and a Qwen 7B-class instruct model for text, subject to current MLX compatibility.
-
-## 20.5 Benchmark
-
-Record:
-
-- cold-load latency;
-- warm screenshot latency;
-- text generation latency;
-- peak memory;
-- output-schema validity;
-- basic screenshot-reading quality.
-
-The benchmark is diagnostic, not a research suite.
-
----
-
-# 21. Prompt specifications
-
-## 21.1 Screenshot-classification system prompt
-
-```text
-You classify computer activity for a local productivity application.
-
-Use only the declared goals, metadata, and visible screenshot content.
-Do not decide whether to notify, block, close, or terminate anything.
-Distinguish goal-relevant work from productive but unrelated work.
-Games, pornography, manga, entertainment video, social media, and unrelated
-browsing are distractions during monitoring unless deterministic application
-rules have already classified them otherwise.
-
-Return only JSON matching the supplied schema.
-If evidence is insufficient, return state "uncertain".
-Do not infer hidden intentions with high confidence.
-Keep the reason factual and under 300 characters.
-```
-
-## 21.2 Goal-relevance prompt
-
-Include:
-
-- primary goal;
-- secondary goals;
-- supporting activities;
-- active app/domain/title;
-- VLM summary;
-- recent two to five classifications.
-
-Require strict JSON.
-
-## 21.3 Intervention prompt
-
-```text
-Generate a concise intervention for a user who is currently distracted during
-a declared work period.
-
-Follow the user's coaching prompt and examples. Be supportive but firm.
-Call out avoidance directly when context supports it. Give one concrete,
-small next action. Do not fabricate facts. Do not claim certainty about a
-psychological cause. Do not produce URLs, markdown, policy instructions,
-or commands to software.
-
-Return only JSON matching the supplied schema.
-```
-
-## 21.4 Summary prompt
-
-Use only precomputed structured aggregates and selected episode records. Require:
-
-- observations;
-- patterns;
-- uncertainty-aware language;
-- no diagnosis;
-- no causal claims unsupported by data.
-
----
-
-# 22. Reliability requirements
-
-The monitoring loop must continue if:
-
-- the Vivaldi extension disconnects;
-- the model service crashes;
-- a model response is invalid;
-- screenshot capture fails;
-- Accessibility permission is revoked;
-- notifications are disabled;
-- the database is temporarily busy.
-
-Fallback behavior:
-
-- deterministic rules remain active;
-- metadata events continue where possible;
-- model-dependent classifications become `uncertain`;
-- user-visible diagnostics show degraded components;
-- retry with bounded exponential backoff;
-- never spin or repeatedly launch crashing services without a limit.
-
-Suggested local service health states:
-
-```text
-healthy
-starting
-degraded
-unavailable
-model_missing
-permission_missing
-```
-
----
-
-# 23. Repository structure
-
-```text
-bodydouble/
-├── README.md
-├── LICENSE
-├── docs/
-│   ├── architecture.md
-│   ├── privacy.md
-│   ├── setup.md
-│   ├── native-messaging.md
-│   └── model-benchmark.md
-├── macos/
-│   ├── BodyDouble.xcodeproj
-│   ├── BodyDouble/
-│   │   ├── App/
-│   │   ├── Models/
-│   │   ├── Monitoring/
-│   │   ├── ScreenCapture/
-│   │   ├── Accessibility/
-│   │   ├── BrowserBridge/
-│   │   ├── Classification/
-│   │   ├── Policy/
-│   │   ├── Interventions/
-│   │   ├── Chat/
-│   │   ├── Persistence/
-│   │   ├── Dashboard/
-│   │   ├── Settings/
-│   │   ├── IPC/
-│   │   └── Utilities/
-│   └── BodyDoubleTests/
-├── extension/
-│   ├── manifest.json
-│   ├── src/
-│   ├── tests/
-│   ├── package.json
-│   └── build/
-├── native-host/
-│   ├── Sources/
-│   ├── Tests/
-│   └── host-manifest-template.json
-├── inference/
-│   ├── pyproject.toml
-│   ├── uv.lock
-│   ├── bodydouble_inference/
-│   │   ├── server.py
-│   │   ├── protocol.py
-│   │   ├── vision.py
-│   │   ├── text.py
-│   │   ├── schemas.py
-│   │   ├── prompts.py
-│   │   └── benchmark.py
-│   └── tests/
-├── shared/
-│   ├── protocol/
-│   └── json-schemas/
-├── scripts/
-│   ├── bootstrap.sh
-│   ├── install-native-host.sh
-│   ├── setup-models.sh
-│   └── run-tests.sh
-└── fixtures/
-    ├── synthetic-observations/
-    └── expected-classifications/
-```
-
-Do not commit real user screenshots or browsing history.
-
----
-
-# 24. Implementation phases
-
-## Phase 1: Skeleton and persistence
-
-Deliver:
-
-- menu-bar application;
-- settings and dashboard windows;
-- GRDB database;
-- migrations;
-- schedule model;
-- goals UI;
-- heartbeat;
-- launch-at-login support;
-- basic permission status UI.
-
-Acceptance:
-
-- app launches;
-- goal prompt appears during schedule;
-- goals persist;
-- heartbeat gaps are detected;
-- pause time is tracked.
-
-## Phase 2: Metadata monitoring and rules
-
-Deliver:
-
-- foreground app observer;
-- window-title observer;
-- idle detection;
-- deterministic rule engine;
-- application blacklisting;
-- protected contexts;
-- timeline persistence.
-
-Acceptance:
-
-- opening a blacklisted test app creates a distracted event;
-- allowlist/protected precedence works;
-- idle state is recorded;
-- no model is needed.
-
-## Phase 3: Vivaldi extension
-
-Deliver:
-
-- Manifest V3 extension;
-- native messaging host;
-- socket bridge;
-- active-tab metadata;
-- exact tab closure;
-- reconnect behavior;
-- setup diagnostics.
-
-Acceptance:
-
-- the app sees Vivaldi URL/domain/title/tab ID;
-- a command closes the specified test tab;
-- a changed-domain tab is not incorrectly closed;
-- no external network endpoint is created.
-
-## Phase 4: Intervention state machine
-
-Deliver:
-
-- distraction episodes;
-- notifications;
-- static overlays;
-- modal intervention;
-- escalation timers;
-- app termination;
-- tab closure;
-- correction UI.
-
-Acceptance:
-
-- simulated episode progresses through all stages;
-- only explicitly auto-close-enabled rules terminate/close;
-- reopening resumes escalation;
-- correction ends the episode;
-- Force Quit remains possible.
-
-## Phase 5: Screenshot capture and inference
-
-Deliver:
-
-- all-display capture;
-- in-memory montage;
-- local inference sidecar;
-- structured classification;
-- stale-result suppression;
-- offline model operation;
-- fallback behavior.
-
-Acceptance:
-
-- no screenshot file appears anywhere;
-- synthetic work/game/browser images classify through the interface;
-- invalid model JSON becomes `uncertain`;
-- model failure does not stop deterministic monitoring.
-
-## Phase 6: Personalized messaging and chat
-
-Deliver:
-
-- coaching prompt settings;
-- example messages;
-- local intervention generation;
-- deterministic fallback templates;
-- chat UI;
-- grounded read tools;
-- confirmation-gated write proposals;
-- chat persistence.
-
-Acceptance:
-
-- generated messages follow schema and size limits;
-- model cannot directly terminate software;
-- chat answers questions using stored events;
-- rule/goal changes require confirmation.
-
-## Phase 7: Return verification and reporting
-
-Deliver:
-
-- 15-minute return verifier;
-- daily dashboard;
-- weekly dashboard;
-- score calculation;
-- bounded LLM adjustment;
-- summaries;
-- JSON/CSV export.
-
-Acceptance:
-
-- synthetic timelines produce expected outcomes and scores;
-- pause/idle time is excluded correctly;
-- original and corrected classifications remain available;
-- exports contain no screenshots.
-
-## Phase 8: Hardening
-
-Deliver:
-
-- permission-loss handling;
-- sidecar restart limits;
-- native-host reconnects;
-- resource diagnostics;
-- model benchmark;
-- complete setup documentation;
-- end-to-end test workflow.
-
----
-
-# 25. Testing requirements
-
-## 25.1 Unit tests
-
-Test:
-
-- schedule boundaries;
-- goal requirement logic;
-- rule precedence;
-- keyword/domain matching;
-- protected context behavior;
-- episode creation and ending;
-- escalation timing;
-- reopening behavior;
-- return-to-task calculation;
-- score formula;
-- LLM-adjustment bounds;
-- JSON validation;
-- stale inference suppression;
-- database migrations.
-
-## 25.2 Integration tests
-
-Use fake clocks and mock model services.
-
-Scenarios:
-
-1. Known game opens and closes immediately.
-2. Known game remains open for seven minutes.
-3. Blacklisted Vivaldi tab reaches auto-close.
-4. Tab navigates before auto-close.
-5. General browsing receives intervention but is never closed.
-6. Productive-off-task activity receives only a gentle prompt.
-7. User marks a false positive.
-8. User pauses during an episode.
-9. User returns for 12 of 15 minutes.
-10. User returns for fewer than 12 of 15 minutes.
-11. Model sidecar crashes during classification.
-12. Extension disconnects.
-13. Screenshot permission is revoked.
-14. App is terminated and relaunched after a monitoring gap.
-
-## 25.3 Privacy tests
-
-Verify:
-
-- no screenshots are written to disk;
-- image bytes are absent from logs;
-- no runtime HTTP requests occur;
-- native IPC socket has user-only permissions;
-- protected contexts skip capture;
-- exports contain structured text only.
-
-## 25.4 Manual end-to-end test
-
-Run with shortened escalation thresholds:
-
-```text
-0 seconds
-10 seconds
-20 seconds
-30 seconds
-40 seconds
-```
-
-Confirm the entire loop before testing real-time defaults.
-
----
-
-# 26. Performance targets
-
-These are soft MVP targets:
-
-- metadata sampling average CPU usage: negligible;
-- no continuous high-rate screen recording;
-- screenshot inference does not block UI;
-- menu-bar interactions remain responsive during inference;
-- warm visual classification target: under 15 seconds;
-- intervention text generation target: under 5 seconds;
-- deterministic fallback appears immediately if generation is slow;
-- memory remains compatible with a 48 GB machine;
-- only load models when needed or according to a configurable keep-warm policy.
-
-Use asynchronous actors/tasks and avoid conducting inference on the main thread.
-
----
-
-# 27. Final acceptance checklist
-
-The project is ready when all items below are true:
-
-- [ ] Native menu-bar app runs on Apple Silicon.
-- [ ] App launches at login.
-- [ ] Work schedules are configurable.
-- [ ] A primary daily goal is required.
-- [ ] Multiple secondary goals are supported.
-- [ ] Foreground application and idle state are monitored.
-- [ ] Vivaldi URL/domain/title/tab ID are available.
-- [ ] Deterministic blacklist and allowlist rules work.
-- [ ] All-display screenshots are processed only in memory.
-- [ ] Local VLM classifies ambiguous content.
-- [ ] Local LLM generates personalized interventions.
-- [ ] No cloud inference or telemetry exists.
-- [ ] Games and porn trigger the hard-distraction policy.
-- [ ] General distraction uses a more conservative policy.
-- [ ] Notifications, overlays, modal, and chat escalation work.
-- [ ] No strobing or rapid flashing is used.
-- [ ] Explicitly configured games can be terminated.
-- [ ] Exact blacklisted Vivaldi tabs can be closed.
-- [ ] General browsing is not automatically closed.
-- [ ] A 15-minute return to work is verified.
-- [ ] Daily and weekly dashboards work.
-- [ ] Productivity score is transparent.
-- [ ] LLM score adjustment is bounded to ±5.
-- [ ] Chat is grounded in local structured history.
-- [ ] Persistent chat actions require confirmation.
-- [ ] Classification corrections are supported.
-- [ ] JSON and CSV export work.
-- [ ] Force Quit remains possible.
-- [ ] Monitoring gaps and paused time are visible.
-- [ ] Model or extension failure does not crash monitoring.
-- [ ] Setup and developer documentation are complete.
-
-## Coding-agent directive
-
-Implement this incrementally in the phases above. Prioritize a working deterministic end-to-end loop before adding model inference. Use mock clocks and mock inference from the start so escalation behavior can be tested in seconds rather than minutes. Do not add features outside this specification, and do not allow model-generated output to directly execute app termination, browser closure, settings changes, or database mutations.
+Build in the phase order in `PLAN.md`. Ship the feed-blocking loop (§7) first, because it is useful on its own before planning exists: until units exist, treat "monitoring on with a goal set" as `unit` state. Keep all policy deterministic and test it with mock clocks. Do not let model output close tabs, quit apps, change settings, or write to the database. Do not add features outside this document without asking.

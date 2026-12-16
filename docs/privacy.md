@@ -1,13 +1,11 @@
 # Privacy
 
-BodyDouble is designed for local-only operation.
+BodyDouble runs on the user's own Mac for personal use. v2 relaxes some v1 rules (see `SPECIFICATION.md` §3 and §12).
 
-- Runtime processing occurs locally.
-- Screenshots are processed in memory only.
-- Browser metadata is persisted only according to the app's privacy settings and protected-context rules.
-- Protected apps and domains skip screenshot capture and redact titles/URLs.
-- Network access is limited to explicit model setup workflows.
-- After setup, inference runs offline.
-
-Privacy tests should verify that no screenshots are written, image bytes are absent from logs, runtime HTTP requests are absent, and exports contain structured text only.
-
+- Screenshots used for classification are processed in memory and go only to the local vision model. They never leave the machine.
+- Timelapse recordings (screen, plus optional camera) are written to `~/Library/Application Support/BodyDouble/timelapse/` and deleted after the retention period (default 30 days).
+- Text features (planning, roasts, blocker responses, chat, summaries) call the Claude API. They send text only: unit goals, brain-dump text, app names, window titles, domains, and aggregates. Never images.
+- Calendar access goes through macOS EventKit. BodyDouble makes no Google API calls.
+- Claude Code agent status comes from local hooks over a Unix socket.
+- Protected apps and domains (v1 feature) still skip screenshot capture and redact titles/URLs.
+- No telemetry or analytics.
