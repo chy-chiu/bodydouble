@@ -74,6 +74,12 @@ final class TimelapseController: ObservableObject {
         guard settings.enabled, !stopping else { return }
         if state == .unit, let unit {
             if session?.unitID != unit.id {
+                // A session always records the camera; it can be turned off again from the dashboard.
+                if !settings.cameraEnabled {
+                    settings.cameraEnabled = true
+                    try? app.store?.saveSetting(key: "timelapse_settings", value: settings)
+                    app.appendLog("Camera turned on for the session.")
+                }
                 finish()
                 begin(unit)
             }

@@ -50,7 +50,12 @@ function saveHistory() {
 }
 
 /** If the tab is in front, switch to the tab the user was on before, then close it. */
+// Tab switches the extension makes itself (returning to the previous tab after a close) are not
+// the user opening a site, so they do not count as an open.
+let selfActivatedUntil = 0;
+
 async function removeReturningToPrevious(tab) {
+  selfActivatedUntil = Date.now() + 3000;
   await historyReady;
   let current = tab;
   try {
@@ -394,7 +399,7 @@ function handleNativeMessage(message) {
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   chrome.tabs.get(tabId).then((tab) => {
-    if (tab?.url) stateReady.then(() => checkBudget(tab, tab.url));
+    if (tab?.url && Date.now() >= selfActivatedUntil) stateReady.then(() => checkBudget(tab, tab.url));
   }).catch(() => {});
   historyReady.then(() => {
     tabHistory.activated(windowId, tabId);
