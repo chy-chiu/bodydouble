@@ -50,8 +50,13 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         }
     }
 
-    /// Lets an open timelapse finish writing (up to 3 s) before the app exits.
+    /// Quitting first goes through Meep (see QuitGate); logout, restart and shutdown don't.
+    /// Then an open timelapse gets up to 3 s to finish writing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !state.quitGate.approved && !QuitGate.isSystemQuit {
+            state.quitGate.present()
+            return .terminateCancel
+        }
         guard state.timelapse.isRecording else { return .terminateNow }
         let timelapse = state.timelapse
         Task { @MainActor in
@@ -311,6 +316,7 @@ final class MenuAppState: ObservableObject {
     lazy var feed = FeedEnforcementController(app: self)
     lazy var day = DayController(app: self)
     lazy var buddy = BuddyController(app: self)
+    lazy var quitGate = QuitGate(app: self)
     lazy var timelapse = TimelapseController(app: self)
     private let screenCapture = ScreenCaptureKitService()
     let notifications = NotificationService.sharedIfAvailable
