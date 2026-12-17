@@ -82,7 +82,7 @@ export function matchFeedRule(state, url, now = Date.now()) {
 
 export const BUDGET_KEY = "site_budget";
 /** Coming back to a site within this long continues the same visit rather than a new open. */
-export const REVISIT_MS = 10 * 60 * 1000;
+export const REVISIT_MS = 2 * 60 * 1000;
 /** Gaps longer than this between ticks (sleep, browser in background) are not counted. */
 export const MAX_TICK_MS = 90 * 1000;
 
