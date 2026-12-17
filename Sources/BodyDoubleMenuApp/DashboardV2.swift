@@ -21,10 +21,10 @@ struct V2TodaySection: View {
             }
             let metrics = day.todayV2
             HStack(alignment: .top, spacing: 12) {
-                MetricCard(title: "Sessions done", value: "\((metrics?.units.done ?? 0) + (metrics?.units.partly ?? 0))/\(metrics?.units.planned ?? 0)", symbol: "checkmark.circle", tint: .green)
-                MetricCard(title: "Time to return", value: metrics?.medianTimeToReturnSeconds.map { String(format: "%.0f s", $0) } ?? "—", symbol: "arrow.uturn.backward.circle", tint: .blue)
+                MetricCard(title: "Sessions done", value: "\((metrics?.units.done ?? 0) + (metrics?.units.partly ?? 0))", symbol: "checkmark.circle", tint: .green)
+                MetricCard(title: "Minutes of work", value: String(format: "%.0f", metrics?.focusedMinutesInUnits ?? 0), symbol: "scope", tint: .purple)
                 MetricCard(title: "Strikes", value: "\(metrics?.strikeCount ?? 0)", symbol: "hand.raised", tint: .orange)
-                MetricCard(title: "Focus in sessions", value: String(format: "%.0fm", metrics?.focusedMinutesInUnits ?? 0), symbol: "scope", tint: .purple)
+                MetricCard(title: "Time to return", value: metrics?.medianTimeToReturnSeconds.map { String(format: "%.0f s", $0) } ?? "—", symbol: "arrow.uturn.backward.circle", tint: .blue)
             }
             if let trend = day.returnTrend.sentence { Text("Median time to return: \(trend)").font(.callout) }
             if let sentence = metrics?.returnSentence { Text(sentence).font(.callout).foregroundStyle(.secondary) }
@@ -142,7 +142,7 @@ struct V2WeekSection: View {
                 ForEach(day.weekRows, id: \.localDate) { row in
                     GridRow {
                         Text(row.localDate)
-                        Text("\(row.unitsDone)/\(row.unitsPlanned)")
+                        Text("\(row.unitsDone)")
                         Text(row.medianTimeToReturnSeconds.map { String(format: "%.0f s", $0) } ?? "—")
                         Text("\(row.strikes)")
                     }
@@ -193,17 +193,59 @@ enum TimeBreakdownPalette {
         })
     }
 
-    /// The day's top contexts get slots by total time, so a site keeps one color in every unit.
+    /// One fixed colour per use group (UseCase), so a site is always the same colour.
+    static func color(for useCase: UseCase) -> Color {
+        switch useCase {
+        case .coding: dynamic(slots[0].0, slots[0].1)
+        case .entertainment: dynamic(slots[1].0, slots[1].1)
+        case .research: dynamic(slots[2].0, slots[2].1)
+        case .communication: dynamic(slots[3].0, slots[3].1)
+        case .admin: dynamic(slots[4].0, slots[4].1)
+        case .writing: dynamic(slots[5].0, slots[5].1)
+        case .other: other
+        }
+    }
+
+    @MainActor
     static func assignments(dayTotals: [ContextTotal]) -> [String: Color] {
         var map: [String: Color] = [:]
-        for (index, total) in dayTotals.filter({ $0.context != ActivityTimeline.awayContext }).prefix(slots.count).enumerated() {
-            map[total.context] = dynamic(slots[index].0, slots[index].1)
+        for total in dayTotals where total.context != ActivityTimeline.awayContext {
+            map[total.context] = color(for: UseCaseClassifier.shared.useCase(for: total.context))
         }
         return map
+    }
+
+    /// Time per use group, most first.
+    @MainActor
+    static func groupTotals(_ totals: [ContextTotal]) -> [(UseCase, TimeInterval)] {
+        var sums: [UseCase: TimeInterval] = [:]
+        for total in totals where total.context != ActivityTimeline.awayContext {
+            sums[UseCaseClassifier.shared.useCase(for: total.context), default: 0] += total.seconds
+        }
+        return sums.sorted { $0.value > $1.value }
+    }
+}
+
+/// Swatch, group name and time for each use group: the stripe's legend.
+struct UseCaseLegend: View {
+    let totals: [ContextTotal]
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(TimeBreakdownPalette.groupTotals(totals), id: \.0) { group, seconds in
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(TimeBreakdownPalette.color(for: group)).frame(width: 10, height: 10)
+                    Text(group.label)
+                    Text(ActivityStrip.duration(seconds)).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+        .font(.caption)
     }
 }
 
 struct TimeBreakdownSection: View {
+    @ObservedObject private var useCases = UseCaseClassifier.shared
     let events: [ActivityEvent]
     let units: [WorkUnit]
     let now: Date
@@ -231,6 +273,7 @@ struct TimeBreakdownSection: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ActivityStrip(segments: daySegments, colors: colors, height: 22, units: worked)
+                    UseCaseLegend(totals: dayTotals)
                     ContextList(totals: dayTotals, colors: colors, limit: 8)
 
                     if !worked.isEmpty { Divider() }
@@ -574,6 +617,7 @@ struct TodayTimelapseSection: View {
 /// Screen Time style week: daily average, a stacked bar per day (top sites/apps), and a most-used
 /// list for the week or the selected day.
 struct WeekScreenTimeSection: View {
+    @ObservedObject private var useCases = UseCaseClassifier.shared
     let events: [ActivityEvent]
     let now: Date
     @State private var selected: Int?

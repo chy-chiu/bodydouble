@@ -372,6 +372,7 @@ final class MenuAppState: ObservableObject {
             startHeartbeatAndSampling()
             refreshPermissionStatus()
             refreshNotificationStatus()
+            UseCaseClassifier.shared.load(app: self)
             day.start()
             feed.start()
             timelapse.start()

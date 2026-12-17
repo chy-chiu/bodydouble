@@ -7,7 +7,7 @@ import SwiftUI
 // at returns on the scrubber.
 
 /// Compact player used inside Today: one unit's recording or the day's reel, with strike/return
-/// ticks on the scrubber and a speed control.
+/// ticks on the scrubber.
 struct InlineTimelapsePlayer: View {
     let timelapse: TimelapseController
     let recordings: [TimelapseRecording]
@@ -16,7 +16,6 @@ struct InlineTimelapsePlayer: View {
     @State private var duration = 0.0
     @State private var observer: Any?
     @State private var message: String?
-    @State private var speed: Float = 1
     @State private var aspect: CGFloat = 16 / 10
 
     var body: some View {
@@ -31,18 +30,6 @@ struct InlineTimelapsePlayer: View {
                 .frame(maxWidth: 720)
             HStack(spacing: 12) {
                 Text(String(format: "%.0f / %.0f s", progress * duration, duration)).font(.caption.monospacedDigit())
-                Picker("Speed", selection: $speed) {
-                    Text("¼×").tag(Float(0.25))
-                    Text("½×").tag(Float(0.5))
-                    Text("1×").tag(Float(1))
-                    Text("2×").tag(Float(2))
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
-                .onChange(of: speed) { _, value in
-                    player.defaultRate = value
-                    if player.rate != 0 { player.rate = value }
-                }
                 Spacer()
                 Label("strike", systemImage: "line.diagonal").foregroundStyle(.red).font(.caption)
                 Label("back to work", systemImage: "line.diagonal").foregroundStyle(.green).font(.caption)
@@ -91,7 +78,6 @@ struct InlineTimelapsePlayer: View {
                     if duration > 0 { progress = time.seconds / duration }
                 }
             }
-            player.defaultRate = speed
             player.play()
         }
     }
