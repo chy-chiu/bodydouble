@@ -33,6 +33,7 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         BodyDoubleDebugFileLog.write("applicationDidFinishLaunching")
         installMainMenu()
         installStatusMenu()
+        state.applyWatchdog()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateStatusTitle() }
         }
@@ -53,10 +54,12 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     /// Quitting first goes through Meep (see QuitGate); logout, restart and shutdown don't.
     /// Then an open timelapse gets up to 3 s to finish writing.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !state.quitGate.approved && !QuitGate.isSystemQuit {
+        let systemQuit = QuitGate.isSystemQuit
+        if !state.quitGate.approved && !systemQuit {
             state.quitGate.present()
             return .terminateCancel
         }
+        Watchdog.allowQuit()
         guard state.timelapse.isRecording else { return .terminateNow }
         let timelapse = state.timelapse
         Task { @MainActor in
@@ -136,6 +139,7 @@ final class BodyDoubleAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         guard menu === statusItem?.menu else { return }
         let day = state.day
         dayMenuItem?.title = day.menuBarText.map { "\(day.statusLine) · \($0)" } ?? day.statusLine
+        if state.meeting.inMeeting { dayMenuItem?.title = "In a meeting · " + (dayMenuItem?.title ?? "") }
         let planned = day.units.filter { $0.status != .skipped }.count
         let done = day.units.filter { $0.status == .done || $0.status == .partial }.count
         progressMenuItem?.title = planned == 0 ? "Today: nothing planned" : "Today: \(done)/\(planned) sessions · \(state.feed.todayStrikes.count) strikes"
@@ -278,6 +282,8 @@ final class MenuAppState: ObservableObject {
     @Published var monitoringPaused = false
     @Published var manualMonitoringEnabled = false
     @Published var launchAtLoginEnabled = false
+    /// The watchdog launch agent (see Watchdog): reopens the app after a force quit.
+    @Published var reopenAfterForceQuit = true
     @Published var coachingPrompt = "Be direct, calm, specific, and help me choose the smallest useful next action."
     @Published var coachingExamples = "This is avoidance. Close it before five minutes becomes two hours.\nYou do not need to feel ready. Do the smallest next step."
     @Published var pendingProposal: ChatWriteProposal?
@@ -317,6 +323,7 @@ final class MenuAppState: ObservableObject {
     lazy var day = DayController(app: self)
     lazy var buddy = BuddyController(app: self)
     lazy var quitGate = QuitGate(app: self)
+    let meeting = MeetingDetector()
     lazy var timelapse = TimelapseController(app: self)
     private let screenCapture = ScreenCaptureKitService()
     let notifications = NotificationService.sharedIfAvailable
@@ -369,11 +376,21 @@ final class MenuAppState: ObservableObject {
             feed.start()
             timelapse.start()
             buddy.start()
+            meeting.onChange = { [weak self] on in self?.meetingChanged(on) }
+            meeting.start()
             refreshProductData()
         } catch {
             monitoringStatus = "Degraded: \(shortError(error))"
             appendLog("Initialization failed: \(String(reflecting: error))")
         }
+    }
+
+    /// Meeting mode (see MeetingDetector): BodyDouble gets off the screen until the call ends.
+    func meetingChanged(_ on: Bool) {
+        appendLog(on ? "Meeting mode on: a microphone is in use." : "Meeting mode off.")
+        buddy.setMeeting(on)
+        day.setMeeting(on)
+        if on { feed.hideCardForMeeting(); dismissOverlays() }
     }
 
     func stopManagedServices() {

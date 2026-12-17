@@ -83,8 +83,7 @@ struct InlineTimelapsePlayer: View {
             }
             player.replaceCurrentItem(with: item)
             duration = (try? await item.asset.load(.duration).seconds) ?? 0
-            if let track = try? await item.asset.loadTracks(withMediaType: .video).first,
-               let size = try? await track.load(.naturalSize), size.height > 0 {
+            if let size = item.videoComposition?.renderSize, size.height > 0 {
                 aspect = size.width / size.height
             }
             observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { time in

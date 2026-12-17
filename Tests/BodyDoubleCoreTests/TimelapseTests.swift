@@ -56,7 +56,7 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(writer.width == 320)
     var appended = 0
     while appended < 15 {
-        if try writer.append(image, overlay: appended % 2 == 0 ? image : nil) { appended += 1 } else { try await Task.sleep(nanoseconds: 5_000_000) }
+        if try writer.append(appended % 2 == 0 ? image : nil) { appended += 1 } else { try await Task.sleep(nanoseconds: 5_000_000) }
     }
     await writer.finish()
     let asset = AVURLAsset(url: url)
@@ -94,17 +94,56 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     withExtendedLifetime(writer) {}
 }
 
-@Test func gridLaysOutOneScreenPlusCameraSideBySideAndMoreInTwoByTwo() {
-    let pair = TimelapseGrid(tiles: 2, tileAspect: 16.0 / 10.0, frameWidth: 1920)
-    #expect(pair.columns == 2 && pair.rows == 1)
-    #expect(pair.frameWidth == 1920 && pair.frameHeight == 600)
-    let quad = TimelapseGrid(tiles: 3, tileAspect: 16.0 / 10.0, frameWidth: 1920)
-    #expect(quad.columns == 2 && quad.rows == 2 && quad.frameHeight == 1200)
-    #expect(TimelapseGrid(tiles: 1, tileAspect: 16.0 / 9.0, frameWidth: 1920).frameHeight == 1080)
-    // A 4:3 camera picture keeps its shape: fitted to the tile height, centred horizontally.
-    let camera = pair.rect(for: 1, imageWidth: 1280, imageHeight: 960)
-    #expect(camera.height == 600 && camera.width == 800)
-    #expect(abs(camera.minX - 1040) < 0.001)
-    // Top-left tile in a 2×2 sits at the top of the frame (CoreGraphics origin is bottom-left).
-    #expect(quad.rect(for: 0, imageWidth: 960, imageHeight: 600).minY == 600)
+@Test func layoutKeepsEveryPictureShapeAndFillsTheWidth() {
+    // A 16:10 screen and a 4:3 camera share one row at the same height.
+    let pair = TimelapseLayout.rows([CGSize(width: 1512, height: 945), CGSize(width: 1280, height: 960)], width: 1920)
+    #expect(pair.rects.count == 2)
+    #expect(abs(pair.rects[0].height - pair.rects[1].height) < 0.001)
+    #expect(abs(pair.rects[1].maxX - 1920) < 0.001)
+    #expect(abs(pair.rects[0].width / pair.rects[0].height - 1.6) < 0.001)
+    #expect(abs(pair.rects[1].width / pair.rects[1].height - 4.0 / 3.0) < 0.001)
+    #expect(abs(pair.height - 1920 / (1.6 + 4.0 / 3.0)) < 0.001)
+    // Four pictures: two rows of two; the second row starts below the first.
+    let quad = TimelapseLayout.rows(Array(repeating: CGSize(width: 16, height: 9), count: 4), width: 1920)
+    #expect(abs(quad.rects[2].minY - 540) < 0.001 && quad.rects[2].minX == 0)
+    #expect(abs(quad.height - 1080) < 0.001)
+    #expect(TimelapseLayout.rows([], width: 1920).rects.isEmpty)
+}
+
+@Test func separateStreamsPlayTogetherWithTheirOwnShapes() async throws {
+    let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("bd-tl-root-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = TimelapsePaths.directory(localDate: "2027-01-01", root: root)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func solid(_ w: Int, _ h: Int, red: CGFloat) -> CGImage {
+        let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: red, green: 0.2, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        return context.makeImage()!
+    }
+    // Screen 16:10 for 30 frames; camera 4:3 joins at frame 10.
+    let screen = try TimelapseWriter(url: folder.appendingPathComponent("s.mp4"), width: 320, height: 200)
+    let camera = try TimelapseWriter(url: folder.appendingPathComponent("c.mp4"), width: 160, height: 120)
+    var frame = 0
+    while frame < 30 {
+        guard screen.isReady, frame < 10 || camera.isReady else { try await Task.sleep(nanoseconds: 5_000_000); continue }
+        try screen.append(solid(320, 200, red: 0.9))
+        if frame >= 10 { try camera.append(frame % 2 == 0 ? solid(160, 120, red: 0.1) : nil) }
+        frame += 1
+    }
+    await screen.finish()
+    await camera.finish()
+    var recording = TimelapseRecording(unitID: UUID(), unitTitle: "Two streams", localDate: "2027-01-01",
+                                       frameTimes: Array(repeating: Date(), count: 30))
+    recording.parts = [TimelapsePart(streams: [TimelapseStreamFile(kind: "screen", name: "s.mp4", startFrame: 0),
+                                               TimelapseStreamFile(kind: "camera", name: "c.mp4", startFrame: 10)])]
+    let (asset, video) = try #require(await TimelapseComposer.compose([recording], root: root, renderWidth: 1920))
+    #expect(abs(try await asset.load(.duration).seconds - 1.0) < 0.05)
+    // 1.6 + 1.333 aspect in one row at 1920 wide.
+    #expect(abs(video.renderSize.height - (1920 / (1.6 + 4.0 / 3.0)).rounded(.up)) < 1)
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.videoComposition = video
+    let image = try await generator.image(at: CMTime(value: 20, timescale: 30)).image
+    #expect(image.width == 1920)
 }

@@ -632,7 +632,10 @@ final class FeedEnforcementController: ObservableObject {
         try? app.store?.saveSetting(key: "recent_roast_lines", value: recentLines)
     }
 
+    func hideCardForMeeting() { cardPanel?.orderOut(nil) }
+
     private func showCard(strike: Strike?, kind: StrikeCardKind, line: RoastLine, fromModel: Bool, attempted: String, headline: String?) {
+        guard !app.meeting.inMeeting else { return }
         card.strikeID = strike?.id
         card.mode = kind == .blocker ? .blocker : .roast
         card.goal = unitGoal

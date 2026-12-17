@@ -3,8 +3,8 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 
-// Spec §11: per-unit timelapse. One frame every 2 s of the main display (optionally with a circular
-// camera picture-in-picture), encoded as H.264 at 30 fps, so a 50-minute unit plays in about 50 s.
+// Spec §11: per-unit timelapse. One frame every 2 s of each display and the camera, each stream in its
+// own H.264 file at 30 fps (a 50-minute unit plays in about 50 s), laid out together at playback.
 // Recordings live in ~/Library/Application Support/BodyDouble/timelapse/YYYY-MM-DD/.
 
 public struct TimelapseSettings: Codable, Equatable, Sendable {
@@ -35,19 +35,47 @@ public struct TimelapseMarker: Codable, Equatable, Sendable {
     }
 }
 
+/// One stream of a recording part: a screen or the camera, in its own file at its own shape.
+public struct TimelapseStreamFile: Codable, Equatable, Sendable {
+    /// "screen" or "camera".
+    public var kind: String
+    public var name: String
+    /// The part's frame index at which this stream's video begins (a screen plugged in later).
+    public var startFrame: Int
+
+    public init(kind: String, name: String, startFrame: Int) {
+        self.kind = kind
+        self.name = name
+        self.startFrame = startFrame
+    }
+}
+
+/// Everything recorded between one start and stop. Streams share frame times: frame n of every
+/// stream (counting from its startFrame) was captured at the same moment.
+public struct TimelapsePart: Codable, Equatable, Sendable {
+    public var streams: [TimelapseStreamFile]
+
+    public init(streams: [TimelapseStreamFile] = []) { self.streams = streams }
+}
+
 /// Sidecar JSON next to each video: wall-clock time of every frame, plus markers.
 public struct TimelapseRecording: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID { unitID }
     public var unitID: UUID
     public var unitTitle: String
     public var localDate: String
+    /// Older recordings: one pre-composed video per start. Newer ones use `parts`.
     public var files: [String]
+    public var parts: [TimelapsePart]?
     public var frameTimes: [Date]
     public var markers: [TimelapseMarker]
     /// nil for a work unit; "between" for time recorded outside units.
     public var segment: String?
 
     public var isUnit: Bool { segment == nil }
+
+    /// Every video file, old-style and per-stream.
+    public var allFiles: [String] { files + (parts ?? []).flatMap { $0.streams.map(\.name) } }
 
     public init(unitID: UUID, unitTitle: String, localDate: String, files: [String] = [], frameTimes: [Date] = [], markers: [TimelapseMarker] = [], segment: String? = nil) {
         self.segment = segment
@@ -179,9 +207,13 @@ public final class TimelapseWriter: @unchecked Sendable {
         writer.startSession(atSourceTime: .zero)
     }
 
-    /// Draws the frame (scaled to fill, letterboxed) and appends it. Returns false if the input was busy.
+    /// Whether the next append will be taken.
+    public var isReady: Bool { writer.status == .writing && input.isReadyForMoreMediaData }
+
+    /// Draws the picture (aspect-fitted on black; nil for an all-black frame) and appends it.
+    /// Returns false if the input was busy.
     @discardableResult
-    public func append(_ image: CGImage, overlay: CGImage? = nil) throws -> Bool {
+    public func append(_ image: CGImage?) throws -> Bool {
         guard writer.status == .writing else { throw TimelapseError.notWriting }
         guard input.isReadyForMoreMediaData else { return false }
         guard let pool = adaptor.pixelBufferPool else { throw TimelapseError.pixelBufferFailed }
@@ -201,26 +233,12 @@ public final class TimelapseWriter: @unchecked Sendable {
         ) else { throw TimelapseError.pixelBufferFailed }
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let scale = min(Double(width) / Double(image.width), Double(height) / Double(image.height))
-        let drawWidth = Double(image.width) * scale
-        let drawHeight = Double(image.height) * scale
-        context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: (Double(width) - drawWidth) / 2, y: (Double(height) - drawHeight) / 2, width: drawWidth, height: drawHeight))
-        if let overlay {
-            // Circular picture-in-picture, bottom-right.
-            let side = Double(height) * 0.24
-            let rect = CGRect(x: Double(width) - side - 18, y: 18, width: side, height: side)
-            context.saveGState()
-            context.addEllipse(in: rect)
-            context.clip()
-            let overlayScale = max(side / Double(overlay.width), side / Double(overlay.height))
-            let ow = Double(overlay.width) * overlayScale
-            let oh = Double(overlay.height) * overlayScale
-            context.draw(overlay, in: CGRect(x: rect.midX - ow / 2, y: rect.midY - oh / 2, width: ow, height: oh))
-            context.restoreGState()
-            context.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
-            context.setLineWidth(3)
-            context.strokeEllipse(in: rect)
+        if let image {
+            let scale = min(Double(width) / Double(image.width), Double(height) / Double(image.height))
+            let drawWidth = Double(image.width) * scale
+            let drawHeight = Double(image.height) * scale
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: (Double(width) - drawWidth) / 2, y: (Double(height) - drawHeight) / 2, width: drawWidth, height: drawHeight))
         }
         let time = CMTime(value: frameCount, timescale: TimelapseSettings.playbackFPS)
         guard adaptor.append(buffer, withPresentationTime: time) else {
@@ -244,48 +262,100 @@ public final class TimelapseWriter: @unchecked Sendable {
 }
 
 
-/// Tiles for one timelapse frame: one picture fills the frame, two sit side by side (1×2), three or
-/// four go in a 2×2 grid, more in rows of three. Each picture is fitted into its tile without
-/// stretching, centred on black.
-public struct TimelapseGrid: Equatable, Sendable {
-    public let columns: Int
-    public let rows: Int
-    public let tileWidth: Int
-    public let tileHeight: Int
-
-    public init(tiles: Int, tileAspect: Double, frameWidth: Int) {
-        let count = max(tiles, 1)
-        columns = count == 1 ? 1 : count <= 4 ? 2 : 3
-        rows = (count + columns - 1) / columns
-        let aspect = tileAspect > 0 ? tileAspect : 16.0 / 10.0
-        tileWidth = max((frameWidth / columns) / 2 * 2, 2)
-        tileHeight = max(Int(Double(tileWidth) / aspect) / 2 * 2, 2)
-    }
-
-    public var frameWidth: Int { columns * tileWidth }
-    public var frameHeight: Int { rows * tileHeight }
-
-    /// Where picture `index` goes, aspect-fitted, in CoreGraphics coordinates (origin bottom-left).
-    public func rect(for index: Int, imageWidth: Int, imageHeight: Int) -> CGRect {
-        let column = index % columns
-        let row = index / columns
-        let fit = min(Double(tileWidth) / Double(max(imageWidth, 1)), Double(tileHeight) / Double(max(imageHeight, 1)))
-        let w = Double(imageWidth) * fit
-        let h = Double(imageHeight) * fit
-        let x = Double(column * tileWidth) + (Double(tileWidth) - w) / 2
-        let top = Double(row * tileHeight) + (Double(tileHeight) - h) / 2
-        return CGRect(x: x, y: Double(frameHeight) - top - h, width: w, height: h)
-    }
-
-    public func compose(_ images: [CGImage]) -> CGImage? {
-        guard let context = CGContext(data: nil, width: frameWidth, height: frameHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) else { return nil }
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: frameWidth, height: frameHeight))
-        context.interpolationQuality = .high
-        for (index, image) in images.prefix(columns * rows).enumerated() {
-            context.draw(image, in: rect(for: index, imageWidth: image.width, imageHeight: image.height))
+/// Lays pictures out for playback so each keeps its exact shape: up to three share one row, four
+/// go in two rows of two, more in rows of three. Pictures in a row are scaled to a common height so
+/// the row fills the width exactly. Rects have their origin at the top left.
+public enum TimelapseLayout {
+    public static func rows(_ sizes: [CGSize], width: Double) -> (rects: [CGRect], height: Double) {
+        let count = sizes.count
+        guard count > 0, width > 0 else { return ([], 0) }
+        let perRow = count <= 3 ? count : count == 4 ? 2 : 3
+        var rects: [CGRect] = []
+        var y = 0.0
+        var index = 0
+        while index < count {
+            let row = sizes[index..<min(index + perRow, count)]
+            let aspects = row.map { $0.height > 0 ? $0.width / $0.height : 16.0 / 10.0 }
+            let height = width / aspects.reduce(0, +)
+            var x = 0.0
+            for aspect in aspects {
+                rects.append(CGRect(x: x, y: y, width: aspect * height, height: height))
+                x += aspect * height
+            }
+            y += height
+            index += perRow
         }
-        return context.makeImage()
+        return (rects, y)
+    }
+}
+
+/// Builds playback for recordings: each part's streams play in parallel tracks, laid out per part
+/// (TimelapseLayout) so every picture keeps its shape. Old single-file recordings play as they are.
+public enum TimelapseComposer {
+    /// One playable item for several recordings back to back (a unit's parts, or the daily reel).
+    /// Each part's streams play in parallel tracks, laid out per part so every picture keeps its shape.
+    public static func compose(_ recordings: [TimelapseRecording], root: URL, renderWidth: Double = 1920) async -> (AVComposition, AVVideoComposition)? {
+        struct Placed { var track: Int; var size: CGSize }
+        let composition = AVMutableComposition()
+        var tracks: [AVMutableCompositionTrack] = []
+        var segments: [(range: CMTimeRange, placed: [Placed])] = []
+        var cursor = CMTime.zero
+        let fps = TimelapseSettings.playbackFPS
+        for recording in recordings {
+            let folder = TimelapsePaths.directory(localDate: recording.localDate, root: root)
+            let groups: [[(name: String, startFrame: Int)]] = recording.files.map { [($0, 0)] }
+                + (recording.parts ?? []).map { $0.streams.map { ($0.name, $0.startFrame) } }
+            for group in groups {
+                var placed: [Placed] = []
+                var length = CMTime.zero
+                for stream in group {
+                    let asset = AVURLAsset(url: folder.appendingPathComponent(stream.name))
+                    guard FileManager.default.fileExists(atPath: asset.url.path),
+                          let source = try? await asset.loadTracks(withMediaType: .video).first,
+                          let duration = try? await asset.load(.duration), duration > .zero,
+                          let size = try? await source.load(.naturalSize), size.width > 0, size.height > 0 else { continue }
+                    let index = placed.count
+                    if index == tracks.count {
+                        guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { break }
+                        tracks.append(track)
+                    }
+                    let offset = CMTime(value: CMTimeValue(stream.startFrame), timescale: fps)
+                    guard (try? tracks[index].insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: cursor + offset)) != nil else { continue }
+                    placed.append(Placed(track: index, size: size))
+                    length = max(length, offset + duration)
+                }
+                guard length > .zero else { continue }
+                segments.append((CMTimeRange(start: cursor, duration: length), placed))
+                cursor = cursor + length
+            }
+        }
+        guard cursor > .zero else { return nil }
+        let layouts = segments.map { TimelapseLayout.rows($0.placed.map(\.size), width: renderWidth) }
+        let renderHeight = (layouts.map(\.height).max() ?? 1080).rounded(.up)
+        var instructions: [AVMutableVideoCompositionInstruction] = []
+        for (segment, layout) in zip(segments, layouts) {
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = segment.range
+            let top = (renderHeight - layout.height) / 2
+            instruction.layerInstructions = tracks.enumerated().map { index, track in
+                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+                if let slot = segment.placed.firstIndex(where: { $0.track == index }) {
+                    let rect = layout.rects[slot]
+                    let size = segment.placed[slot].size
+                    let transform = CGAffineTransform(scaleX: rect.width / size.width, y: rect.height / size.height)
+                        .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY + top))
+                    layer.setTransform(transform, at: segment.range.start)
+                } else {
+                    layer.setOpacity(0, at: segment.range.start)
+                }
+                return layer
+            }
+            instructions.append(instruction)
+        }
+        let video = AVMutableVideoComposition()
+        video.renderSize = CGSize(width: renderWidth, height: renderHeight)
+        video.frameDuration = CMTime(value: 1, timescale: fps)
+        video.instructions = instructions
+        return (composition, video)
     }
 }

@@ -3,7 +3,7 @@ import AVFoundation
 import BodyDoubleCore
 import ScreenCaptureKit
 
-// Timelapse recorder. Records all displays (plus the camera inset) whenever the Mac is in use: each
+// Timelapse recorder. Records each display and the camera, each in its own file, whenever the Mac is in use: each
 // unit gets its own recording, and time outside units goes into "between units" segments. Frames are
 // skipped while idle, while paused, and while a protected app or site is in front. Frames are written
 // to disk here (unlike classification screenshots, which stay in memory and go only to the local model).
@@ -19,6 +19,8 @@ final class TimelapseController: ObservableObject {
     @Published private(set) var isRecording = false
     /// True while frames are skipped because the user is idle (past the idle threshold).
     @Published private(set) var pausedForIdle = false
+    /// True while frames are skipped for meeting mode.
+    @Published private(set) var pausedForMeeting = false
 
     private var session: TimelapseSession?
     private var timer: Timer?
@@ -110,8 +112,9 @@ final class TimelapseController: ObservableObject {
 
     private func open(_ existing: TimelapseRecording, localDate: String) {
         var recording = existing
-        let name = TimelapsePaths.nextVideoName(unitID: recording.unitID, existing: recording.files)
-        recording.files.append(name)
+        var parts = recording.parts ?? []
+        parts.append(TimelapsePart())
+        recording.parts = parts
         let folder = TimelapsePaths.directory(localDate: localDate, root: root)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -120,7 +123,7 @@ final class TimelapseController: ObservableObject {
             lastError = "Timelapse folder not writable: \(error.localizedDescription)"
             return
         }
-        session = TimelapseSession(recording: recording, videoURL: folder.appendingPathComponent(name), root: root, width: settings.width)
+        session = TimelapseSession(recording: recording, folder: folder, root: root, width: settings.width)
         isRecording = true
         recordingUnitID = recording.isUnit ? recording.unitID : nil
         segmentDate = localDate
@@ -179,7 +182,8 @@ final class TimelapseController: ObservableObject {
             pausedForIdle = idle
             app.appendLog(idle ? "Timelapse paused: idle." : "Timelapse resumed.")
         }
-        guard !idle, !app.monitoringPaused, app.activityState != .protected else { return }
+        if pausedForMeeting != app.meeting.inMeeting { pausedForMeeting = app.meeting.inMeeting }
+        guard !idle, !app.monitoringPaused, !app.meeting.inMeeting, app.activityState != .protected else { return }
         let cameraImage = settings.cameraEnabled ? camera.latestImage : nil
         Task {
             do {
@@ -216,53 +220,49 @@ final class TimelapseController: ObservableObject {
         TimelapsePaths.loadRecordings(localDate: localDate, root: root)
     }
 
-    func videoURLs(_ recording: TimelapseRecording) -> [URL] {
-        let folder = TimelapsePaths.directory(localDate: recording.localDate, root: root)
-        return recording.files.map { folder.appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-    }
-
-    /// One playable item for several recordings back to back (a unit's files, or the daily reel).
+    /// One playable item for several recordings back to back (a unit's parts, or the daily reel).
     func composition(_ recordings: [TimelapseRecording]) async -> AVPlayerItem? {
-        let composition = AVMutableComposition()
-        guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-        var cursor = CMTime.zero
-        for recording in recordings {
-            for url in videoURLs(recording) {
-                let asset = AVURLAsset(url: url)
-                guard let source = try? await asset.loadTracks(withMediaType: .video).first,
-                      let duration = try? await asset.load(.duration), duration > .zero else { continue }
-                try? track.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: cursor)
-                cursor = cursor + duration
-            }
-        }
-        return cursor > .zero ? AVPlayerItem(asset: composition) : nil
+        guard let (asset, video) = await TimelapseComposer.compose(recordings, root: root) else { return nil }
+        let item = AVPlayerItem(asset: asset)
+        item.videoComposition = video
+        return item
     }
 }
 
-/// Owns one unit's writer and metadata off the main actor.
+/// Owns one part's writers (one per screen, one for the camera) and the metadata, off the main actor.
 actor TimelapseSession {
     let unitID: UUID
     private var recording: TimelapseRecording
-    private let videoURL: URL
+    private let folder: URL
     private let root: URL
     private let width: Int
-    private var writer: TimelapseWriter?
+    private let partIndex: Int
+    private let baseName: String
+    /// Keyed by stream: "screen-<display id>" or "camera".
+    private var writers: [String: TimelapseWriter] = [:]
+    private var framesInPart = 0
     private var capturing = false
     private var finished = false
 
-    init(recording: TimelapseRecording, videoURL: URL, root: URL, width: Int) {
+    static let cameraWidth = 640
+
+    init(recording: TimelapseRecording, folder: URL, root: URL, width: Int) {
         self.unitID = recording.unitID
         self.recording = recording
-        self.videoURL = videoURL
+        self.folder = folder
         self.root = root
         self.width = width
+        self.partIndex = (recording.parts?.count ?? 1) - 1
+        self.baseName = "\(recording.unitID.uuidString)-p\(partIndex + 1)"
     }
 
-    /// Captures every display, tiles them with the camera picture (1×2 for one screen plus the
-    /// camera, 2×2 for more), appends one frame, and returns the recording's total frame count.
-    /// Every picture keeps its aspect ratio inside its tile.
+    /// Captures every display and the camera picture, each into its own file at its own shape, and
+    /// returns the recording's total frame count. A stream with no picture this time (camera off, a
+    /// display unplugged) gets a black frame, so frame n is the same moment in every stream.
     func captureFrame(camera: CGImage?) async throws -> Int {
         guard !capturing, !finished else { return recording.frameTimes.count }
+        // Skip the tick unless every stream can take a frame, so the streams stay in step.
+        guard writers.values.allSatisfy(\.isReady) else { return recording.frameTimes.count }
         capturing = true
         defer { capturing = false }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -270,27 +270,35 @@ actor TimelapseSession {
         let displays = content.displays.sorted {
             $0.displayID == main ? true : $1.displayID == main ? false : $0.frame.minX < $1.frame.minX
         }
-        guard let first = displays.first else { throw ScreenCaptureKitServiceError.noDisplays }
-        let layout = TimelapseGrid(tiles: displays.count + (camera == nil ? 0 : 1),
-                                   tileAspect: Double(first.width) / Double(max(first.height, 1)),
-                                   frameWidth: width)
-        var images: [CGImage] = []
+        guard !displays.isEmpty else { throw ScreenCaptureKitServiceError.noDisplays }
+        var images: [(key: String, kind: String, image: CGImage)] = []
         for display in displays {
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
-            let fit = min(Double(layout.tileWidth) / Double(max(display.width, 1)), Double(layout.tileHeight) / Double(max(display.height, 1)))
-            config.width = max(Int(Double(display.width) * fit), 2)
-            config.height = max(Int(Double(display.height) * fit), 2)
+            let scale = min(1, Double(width) / Double(max(display.width, 1)))
+            config.width = max(Int(Double(display.width) * scale) / 2 * 2, 2)
+            config.height = max(Int(Double(display.height) * scale) / 2 * 2, 2)
             config.showsCursor = true
             config.capturesAudio = false
-            images.append(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config))
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            images.append(("screen-\(display.displayID)", "screen", image))
         }
-        if let camera { images.append(camera) }
-        guard let frame = layout.compose(images) else { return recording.frameTimes.count }
-        if writer == nil {
-            writer = try TimelapseWriter(url: videoURL, width: frame.width, height: frame.height)
+        if let camera { images.append(("camera", "camera", camera)) }
+        guard !finished else { return recording.frameTimes.count }
+        for item in images where writers[item.key] == nil {
+            let name = "\(baseName).\(item.key).mp4"
+            let size = item.kind == "camera"
+                ? (Self.cameraWidth, Self.cameraWidth * item.image.height / max(item.image.width, 1))
+                : (item.image.width, item.image.height)
+            writers[item.key] = try TimelapseWriter(url: folder.appendingPathComponent(name), width: size.0, height: size.1)
+            recording.parts?[partIndex].streams.append(TimelapseStreamFile(kind: item.kind, name: name, startFrame: framesInPart))
+            try? TimelapsePaths.save(recording, root: root)
         }
-        guard !finished, let writer, try writer.append(frame) else { return recording.frameTimes.count }
+        guard writers.values.allSatisfy(\.isReady) else { return recording.frameTimes.count }
+        for (key, writer) in writers {
+            try writer.append(images.first { $0.key == key }?.image)
+        }
+        framesInPart += 1
         recording.frameTimes.append(Date())
         if recording.frameTimes.count % 15 == 0 { try? TimelapsePaths.save(recording, root: root) }
         return recording.frameTimes.count
@@ -303,10 +311,11 @@ actor TimelapseSession {
 
     func finish() async {
         finished = true
-        await writer?.finish()
-        writer = nil
-        if !FileManager.default.fileExists(atPath: videoURL.path) {
-            recording.files.removeAll { $0 == videoURL.lastPathComponent }
+        for writer in writers.values { await writer.finish() }
+        writers = [:]
+        if var part = recording.parts?[partIndex] {
+            part.streams.removeAll { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
+            if part.streams.isEmpty { recording.parts?.remove(at: partIndex) } else { recording.parts?[partIndex] = part }
         }
         try? TimelapsePaths.save(recording, root: root)
     }

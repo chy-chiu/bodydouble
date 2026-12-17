@@ -101,6 +101,9 @@ struct GeneralSettingsView: View {
 
             Section("App") {
                 Toggle("Launch at login", isOn: Binding(get: { state.launchAtLoginEnabled }, set: { state.setLaunchAtLogin($0) }))
+                Toggle("Reopen after a force quit", isOn: Binding(get: { state.reopenAfterForceQuit }, set: { state.setReopenAfterForceQuit($0) }))
+                    .disabled(state.reopenAfterForceQuit && day.activeUnit != nil)
+                Hint("Quitting always goes through Meep. If BodyDouble is force-quit or crashes instead, it opens again within about 10 seconds. This can't be turned off during a session.")
             }
         }
         .formStyle(.grouped)

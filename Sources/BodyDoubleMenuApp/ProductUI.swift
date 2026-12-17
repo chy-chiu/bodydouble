@@ -517,6 +517,18 @@ extension MenuAppState {
         catch { productError = "Could not save schedule: \(error)" }
     }
 
+    func applyWatchdog() {
+        reopenAfterForceQuit = (try? store?.fetchSetting(key: "watchdog_enabled", as: Bool.self)) ?? true
+        if reopenAfterForceQuit { Watchdog.install() } else { Watchdog.uninstall() }
+    }
+
+    /// Can't be turned off during a session.
+    func setReopenAfterForceQuit(_ on: Bool) {
+        guard on || day.activeUnit == nil else { return }
+        try? store?.saveSetting(key: "watchdog_enabled", value: on)
+        applyWatchdog()
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -961,6 +973,7 @@ extension MenuAppState {
 
     func showOverlays(_ intervention: StoredIntervention) {
         dismissOverlays()
+        guard !meeting.inMeeting else { return }
         overlayWindows = NSScreen.screens.map { screen in
             let hosting = NSHostingController(rootView: InterventionOverlayView(message: intervention))
             let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -1066,7 +1079,7 @@ extension MenuAppState {
         interventionWindow?.close(); interventionWindow = nil
     }
 
-    private func dismissOverlays() { overlayWindows.forEach { $0.close() }; overlayWindows = [] }
+    func dismissOverlays() { overlayWindows.forEach { $0.close() }; overlayWindows = [] }
 
     private func attemptAppTermination(event: ActivityEvent, interventionID: UUID) {
         let observation = ObservationMetadata(appName: event.appName, appBundleID: event.appBundleID, processID: event.processID)

@@ -66,7 +66,12 @@ final class BuddyController: ObservableObject {
         try? app.store?.saveSetting(key: "buddy_visible", value: true)
         let panel = window ?? makeWindow()
         window = panel
-        panel.orderFrontRegardless()
+        if !app.meeting.inMeeting { panel.orderFrontRegardless() }
+    }
+
+    /// Out of sight during a meeting; back afterwards if it was showing.
+    func setMeeting(_ on: Bool) {
+        if on { window?.orderOut(nil) } else if visible { show() }
     }
 
     func hide() {

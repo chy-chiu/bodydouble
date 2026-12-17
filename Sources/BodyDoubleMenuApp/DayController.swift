@@ -568,7 +568,7 @@ final class DayController: ObservableObject {
     }
 
     private func showBreakOverlay() {
-        guard dmExceptionUntil == nil else { return }
+        guard dmExceptionUntil == nil, !app.meeting.inMeeting else { return }
         if overlayWindows.isEmpty {
             overlayWindows = NSScreen.screens.enumerated().map { index, screen in
                 let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -696,7 +696,29 @@ final class DayController: ObservableObject {
 
     // MARK: Panel
 
+    /// A call or check-in that came up during a meeting, shown when it ends.
+    private var heldForMeeting: CallPanelMode?
+
+    func setMeeting(_ on: Bool) {
+        if on {
+            callPanel?.orderOut(nil)
+            overlayWindows.forEach { $0.orderOut(nil) }
+        } else {
+            if let held = heldForMeeting { heldForMeeting = nil; show(held) }
+            else if panelMode != .none { callPanel?.orderFrontRegardless() }
+            if activeBreak != nil { showBreakOverlay() }
+        }
+    }
+
     func show(_ mode: CallPanelMode) {
+        if app.meeting.inMeeting {
+            switch mode {
+            case .call, .checkin:
+                heldForMeeting = mode
+                return
+            default: break
+            }
+        }
         panelMode = mode
         lastError = nil
         let panel = callPanel ?? makePanel()

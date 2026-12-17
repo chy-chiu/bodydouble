@@ -205,7 +205,7 @@ public final class BodyDoubleMCPServer {
                     "video_seconds": NSDecimalNumber(string: String(format: "%.1f", recording.playbackSeconds)),
                     "first_frame": recording.frameTimes.first.map(iso) as Any,
                     "last_frame": recording.frameTimes.last.map(iso) as Any,
-                    "files": recording.files.map { folder.appendingPathComponent($0).path }
+                    "files": recording.allFiles.map { folder.appendingPathComponent($0).path }
                         .filter { FileManager.default.fileExists(atPath: $0) },
                     "markers": recording.markers.map { ["kind": $0.kind.rawValue, "at": iso($0.at)] }
                 ]
