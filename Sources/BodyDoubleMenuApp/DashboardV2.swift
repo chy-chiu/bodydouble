@@ -554,7 +554,9 @@ struct TodayTimelapseSection: View {
                          : "\(Int(recordings.reduce(0) { $0 + $1.playbackSeconds })) s of video · 1 s ≈ 1 min")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    if timelapse.isRecording {
+                    if timelapse.isRecording, timelapse.pausedForIdle {
+                        Label("Paused while idle", systemImage: "pause.circle").foregroundStyle(.secondary).font(.caption)
+                    } else if timelapse.isRecording {
                         Label("Recording", systemImage: "record.circle").foregroundStyle(.red).font(.caption)
                     }
                 }

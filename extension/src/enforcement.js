@@ -82,9 +82,15 @@ export function matchFeedRule(state, url, now = Date.now()) {
 
 export const BUDGET_KEY = "site_budget";
 /** Coming back to a site within this long continues the same visit rather than a new open. */
-export const REVISIT_MS = 60 * 1000;
+export const REVISIT_MS = 10 * 60 * 1000;
 /** Gaps longer than this between ticks (sleep, browser in background) are not counted. */
 export const MAX_TICK_MS = 90 * 1000;
+
+/** Local wall-clock time as HH:MM. */
+function clock(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
 
 function localDay(now) {
   const d = new Date(now);
@@ -140,11 +146,17 @@ export class SiteBudget {
   exhausted(rule, now = Date.now(), arriving = false) {
     const minutes = rule.minutes_per_day ?? 20;
     const opens = rule.opens_per_hour ?? 3;
-    if (this.secondsToday(rule) >= minutes * 60) return `${minutes} min used today`;
+    if (this.secondsToday(rule) >= minutes * 60) return `${minutes} min used today, back tomorrow`;
     if (arriving && this.isNewOpen(rule, now) && this.opensLastHour(rule, now) >= opens) {
-      return `${opens} open${opens === 1 ? "" : "s"} in the last hour`;
+      return `${opens} open${opens === 1 ? "" : "s"} in the last hour, back at ${clock(this.reopensAt(rule, now))}`;
     }
     return null;
+  }
+
+  /** When the oldest open in the last hour ages out, freeing an open. */
+  reopensAt(rule, now = Date.now()) {
+    const recent = (this.opens[SiteBudget.key(rule)] || []).filter((t) => now - t < 3600 * 1000);
+    return recent.length ? Math.min(...recent) + 3600 * 1000 : now;
   }
 
   /** Records arriving on the site; counts an open unless it continues the last visit. */

@@ -218,11 +218,11 @@ test("site budget counts opens per hour and minutes per day", async () => {
   budget.arrive(rule, now);
   assert.equal(budget.opensLastHour(rule, now), 2);
   now += REVISIT_MS + 10_000;
-  assert.equal(budget.exhausted(rule, now, true), "2 opens in the last hour");
+  assert.equal(budget.exhausted(rule, now, true), "2 opens in the last hour, back at 11:00");
   assert.equal(budget.exhausted(rule, now, false), null); // staying is fine until minutes run out
   budget.spend(rule, 45_000, now);
   budget.spend(rule, 10 * 60_000, now); // a long gap counts at most 90 s
-  assert.equal(budget.exhausted(rule, now), "1 min used today");
+  assert.equal(budget.exhausted(rule, now), "1 min used today, back tomorrow");
   // An hour later the opens have aged out; the next day the minutes reset too.
   const later = SiteBudget.from(budget.toJSON(), now + 3601_000);
   assert.equal(later.opensLastHour(rule, now + 3601_000), 0);

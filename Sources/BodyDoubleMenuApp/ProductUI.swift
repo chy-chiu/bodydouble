@@ -29,6 +29,7 @@ struct ProductWindowView: View {
                 Spacer()
                 Label(state.activityState.displayName, systemImage: state.activityState.symbolName)
                     .foregroundStyle(state.activityState.tint)
+                TimelapseCameraButton(timelapse: state.timelapse)
                 Button(state.monitoringPaused ? "Resume" : "Pause") {
                     state.toggleMonitoringPause()
                 }
@@ -201,216 +202,6 @@ struct ChatBubble: View {
             .padding(10)
             .background(message.role == .user ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             if message.role != .user { Spacer(minLength: 100) }
-        }
-    }
-}
-
-struct SettingsWindowView: View {
-    @ObservedObject var state: MenuAppState
-    @State private var ruleType = RuleType.applicationBlacklist
-    @State private var rulePattern = ""
-    @State private var ruleCategory = ActivityCategory.game
-    @State private var ruleAutoClose = false
-    @State private var startTime = Calendar.current.date(from: DateComponents(hour: 9)) ?? Date()
-    @State private var endTime = Calendar.current.date(from: DateComponents(hour: 17)) ?? Date()
-    @State private var showingDeleteConfirmation = false
-    @State private var weekdays: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
-
-    @State private var advancedPage = AdvancedPage.rules
-
-    enum AdvancedPage: String, CaseIterable {
-        case rules = "Rules"
-        case monitoring = "Monitoring"
-        case schedule = "Schedule"
-        case models = "Local model"
-        case integrations = "Integrations"
-    }
-
-    var body: some View {
-        TabView {
-            DaySettingsView(day: state.day)
-                .tabItem { Label("Day", systemImage: "sun.horizon") }
-            BlocklistSettingsView(state: state, feed: state.feed)
-                .tabItem { Label("Blocking", systemImage: "hand.raised.slash") }
-            AISettingsView(state: state, feed: state.feed)
-                .tabItem { Label("AI", systemImage: "sparkles") }
-            TimelapseSettingsView(timelapse: state.timelapse)
-                .tabItem { Label("Timelapse", systemImage: "film") }
-            generalTab
-                .tabItem { Label("General", systemImage: "gearshape") }
-            advancedTab
-                .tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
-        }
-        .frame(minWidth: 760, minHeight: 560)
-    }
-
-    private var generalTab: some View {
-        Form {
-            Section("App") {
-                Toggle("Launch at login", isOn: Binding(get: { state.launchAtLoginEnabled }, set: { state.setLaunchAtLogin($0) }))
-            }
-                Section("Permissions") {
-                    LabeledContent("Status", value: state.permissionStatus)
-                    HStack {
-                        Button("Request Accessibility") { state.requestAccessibility() }
-                        Button("Request Screen Recording") { state.requestScreenRecording() }
-                        Button("Request Notifications") { state.requestNotifications() }
-                        Button("Open Privacy Settings") { MacOSPermissionStatus.openPrivacySettings() }
-                    }
-                }
-                Section("Privacy and data") {
-                    Text("Screenshots are processed in memory and are never retained. No telemetry is sent. Chat and structured history stay in the local SQLite database.")
-                    HStack { Button("Export JSON") { state.exportSnapshot(asCSV: false) }; Button("Export CSV") { state.exportSnapshot(asCSV: true) } }
-                    Button("Delete all local BodyDouble data…", role: .destructive) {
-                        showingDeleteConfirmation = true
-                    }
-                }
-        }
-        .formStyle(.grouped)
-            .alert("Permanently delete all local data?", isPresented: $showingDeleteConfirmation) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete everything", role: .destructive) { state.deleteAllLocalData() }
-            } message: {
-                Text("This removes goals, schedules, rules, activity history, interventions, summaries, chat, model records, and settings. It cannot be undone.")
-            }
-    }
-
-    /// v1 controls. The day plan drives monitoring now; these stay for rules and diagnostics.
-    private var advancedTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $advancedPage) {
-                ForEach(AdvancedPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top])
-            Text("Older controls from v1. Your day plan now decides when monitoring and blocking run.")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
-            switch advancedPage {
-            case .rules:
-                VStack(alignment: .leading, spacing: 12) {
-                GroupBox("Add rule") {
-                    Form {
-                        Picker("Type", selection: $ruleType) { ForEach(RuleType.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-                        TextField("Bundle ID, app name, domain, or keyword", text: $rulePattern)
-                        Picker("Category", selection: $ruleCategory) { ForEach(ActivityCategory.allCases, id: \.self) { Text($0.displayName).tag($0) } }
-                        Toggle("Allow automatic close at final stage", isOn: $ruleAutoClose)
-                        Button("Add rule") {
-                            state.addRule(type: ruleType, pattern: rulePattern, category: ruleCategory, autoClose: ruleAutoClose)
-                            rulePattern = ""
-                        }.disabled(rulePattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }.formStyle(.columns)
-                }
-                List(state.rules, id: \.id) { rule in
-                    HStack {
-                        VStack(alignment: .leading) { Text(rule.pattern).bold(); Text(rule.type.displayName).font(.caption).foregroundStyle(.secondary) }
-                        Spacer()
-                        Text(rule.category.displayName)
-                        if rule.autoClose { Label("Auto-close", systemImage: "lock.shield") }
-                        Button(role: .destructive) { state.deleteRule(rule) } label: { Image(systemName: "trash") }
-                    }
-                }
-                }.padding()
-            case .monitoring:
-                Form {
-                Section("Monitoring") {
-                    Toggle("Pause monitoring", isOn: Binding(get: { state.monitoringPaused }, set: { _ in state.toggleMonitoringPause() }))
-                    HStack {
-                        Text("Repeat missing-goal prompt")
-                        Slider(value: $state.goalPromptRepeatMinutes, in: 1...30, step: 1)
-                        Text("\(Int(state.goalPromptRepeatMinutes)) min").monospacedDigit().frame(width: 55)
-                    }
-                    Button("Save prompt interval") { state.saveGoalPromptInterval() }
-                    Button(state.manualMonitoringEnabled ? "Stop manual extension" : "Start manual monitoring") {
-                        state.toggleManualMonitoring()
-                    }
-                    .disabled(state.schedule.windows.isEmpty)
-                    LabeledContent("Current status", value: state.monitoringStatus)
-                    LabeledContent("Work window", value: state.currentWorkWindow)
-                }
-                }.formStyle(.grouped)
-            case .schedule:
-                Form {
-                Section("Add recurring window") {
-                    HStack {
-                        ForEach(Weekday.allCases, id: \.self) { day in
-                            Toggle(day.shortName, isOn: Binding(
-                                get: { weekdays.contains(day) },
-                                set: { enabled in if enabled { weekdays.insert(day) } else { weekdays.remove(day) } }
-                            )).toggleStyle(.button)
-                        }
-                    }
-                    DatePicker("Start", selection: $startTime, displayedComponents: .hourAndMinute)
-                    DatePicker("End", selection: $endTime, displayedComponents: .hourAndMinute)
-                    Button("Add window") { state.addScheduleWindow(weekdays: weekdays, start: startTime, end: endTime) }
-                }
-                Section("Configured windows") {
-                    ForEach(Array(state.schedule.windows.enumerated()), id: \.offset) { index, window in
-                        HStack {
-                            Text(window.weekdays.map(\.shortName).sorted().joined(separator: ", "))
-                            Spacer()
-                            Text(String(format: "%02d:%02d–%02d:%02d", window.start.hour, window.start.minute, window.end.hour, window.end.minute)).monospacedDigit()
-                            Button(role: .destructive) { state.removeScheduleWindow(at: index) } label: { Image(systemName: "trash") }
-                        }
-                    }
-                }
-                }.formStyle(.grouped)
-            case .models:
-                Form {
-                Section("Coaching prompt") {
-                    TextField("Local assistant style", text: $state.coachingPrompt, axis: .vertical).lineLimit(5...12)
-                    TextField("Example messages — one per line", text: $state.coachingExamples, axis: .vertical).lineLimit(3...8)
-                    Button("Save prompt") { state.saveCoachingPrompt() }
-                }
-                Section("Local models") {
-                    TextField("Loopback endpoint", text: $state.inferenceHTTPBaseURL)
-                    TextField("Model identifier", text: $state.inferenceModel)
-                    LabeledContent("Health", value: state.inferenceStatus)
-                    HStack {
-                        Button("Save") { state.saveModelSettings() }
-                        Button("Check local model") { state.checkInferenceHealth() }
-                    }
-                }
-                }.formStyle(.grouped)
-            case .integrations:
-                Form {
-                Section("Vivaldi Extension") {
-                    LabeledContent("Status", value: state.browserStatus)
-                    LabeledContent("Unix socket", value: state.bridgeSocketPath)
-                    Text("Install the native-host manifest with scripts/install-native-host.sh, then load extension/ as an unpacked Vivaldi extension.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Refresh bridge status") { state.refreshBrowserDebugState() }
-                }
-                Section("Protected Contexts") {
-                    let protectedCount = state.rules.filter { $0.type == .protectedApplication || $0.type == .protectedDomain }.count
-                    LabeledContent("Configured protected rules", value: "\(protectedCount)")
-                    Text("Add PROTECTED_APPLICATION or PROTECTED_DOMAIN entries in the Rules tab. Protected contexts skip capture and redact titles and URLs.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Developer") {
-                    HStack {
-                        Text("Idle threshold")
-                        Slider(value: $state.idleThresholdSeconds, in: 60...1800, step: 30)
-                        Text("\(Int(state.idleThresholdSeconds / 60)) min").monospacedDigit().frame(width: 55)
-                    }
-                    Text("Away after this long with no input and nobody seen on camera. After a minute without input the camera is checked for a face every 15 s, on this Mac only.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Text("Montage longest side")
-                        Slider(value: $state.montageMaximumSide, in: 512...4096, step: 256)
-                        Text("\(Int(state.montageMaximumSide)) px").monospacedDigit().frame(width: 75)
-                    }
-                    HStack {
-                        Text("Episode timeout")
-                        Slider(value: $state.episodeTimeoutSeconds, in: 3600...(12 * 3600), step: 1800)
-                        Text(String(format: "%.1f h", state.episodeTimeoutSeconds / 3600)).monospacedDigit().frame(width: 55)
-                    }
-                    HStack {
-                        Button("Save developer settings") { state.saveDeveloperSettings() }
-                    }
-                }
-                }.formStyle(.grouped)
-            }
         }
     }
 }
@@ -1496,3 +1287,21 @@ extension Weekday {
 }
 
 extension ActivityEvent: Identifiable {}
+
+/// Turns the camera inset of the timelapse on or off; the screen keeps recording either way.
+struct TimelapseCameraButton: View {
+    @ObservedObject var timelapse: TimelapseController
+
+    var body: some View {
+        let on = timelapse.settings.cameraEnabled
+        Button {
+            timelapse.settings.cameraEnabled.toggle()
+            timelapse.saveSettings()
+        } label: {
+            Label(on ? "Camera on" : "Camera off", systemImage: on ? "video.fill" : "video.slash")
+        }
+        .disabled(!timelapse.settings.enabled)
+        .help(on ? "The timelapse records the screen and the camera. Click to record the screen only."
+                 : "The timelapse records the screen only. Click to include the camera.")
+    }
+}

@@ -140,14 +140,17 @@ final class BuddyController: ObservableObject {
         say(line, mood: .noticed, seconds: 10)
     }
 
-    /// Outside a session a site limit closed a tab: no strike, just a nudge back to work.
-    func siteClosed(_ name: String, why: String) {
+    /// Tabs closed without a strike (a site limit, or the sweep when blocking starts): a nudge back to work.
+    func siteClosed(_ names: [String], why: String?) {
+        guard !names.isEmpty else { return }
+        let list = names.count <= 2 ? names.joined(separator: " and ") : "\(names[0]), \(names[1]) and \(names.count - 2) more"
+        let closed = "Closed \(list)" + (why.map { " (\($0))." } ?? ".")
         if app.day.state == .paused || app.day.state == .breakTime {
-            say("Closed \(name) (\(why)).", mood: .sleeping, seconds: 6)
+            say(closed, mood: .sleeping, seconds: 6)
             return
         }
         let nudge = ["Hey, go back to focus!", "Back to it!", "Eyes on the work.", "That's enough of that. Focus!"].randomElement() ?? "Back to focus!"
-        say("Closed \(name) (\(why)). \(nudge)", mood: .noticed, seconds: 10)
+        say("\(closed) \(nudge)", mood: .noticed, seconds: 10)
     }
 
     func returned() {

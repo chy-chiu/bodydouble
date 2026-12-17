@@ -133,6 +133,8 @@ final class FeedEnforcementController: ObservableObject {
     private var cardPanel: NSPanel?
     private var activationObserver: NSObjectProtocol?
     private var lastBackupCloseAt: Date?
+    private var sweptNames: [String] = []
+    private var sweepAnnounce: DispatchWorkItem?
 
     private var claude: ClaudeClient { app.textClient }
     private let ownBundleID = Bundle.main.bundleIdentifier
@@ -360,15 +362,30 @@ final class FeedEnforcementController: ObservableObject {
             try? app.store?.save(readAfter: item)
             readAfter = (try? app.store?.fetchReadAfter()) ?? readAfter
         }
-        guard message.trigger != .sweep, message.trigger != .sync else { return }
+        guard message.trigger != .sync else { return }
+        if message.trigger == .sweep {
+            // Tabs already open when blocking began: no strike, but the meep says what went.
+            let name = message.domain.hasPrefix("www.") ? String(message.domain.dropFirst(4)) : message.domain
+            app.appendLog("Sweep closed \(message.url).")
+            if !sweptNames.contains(name) { sweptNames.append(name) }
+            sweepAnnounce?.cancel()
+            let announce = DispatchWorkItem { [weak self] in
+                guard let self, !self.sweptNames.isEmpty else { return }
+                self.app.buddy.siteClosed(self.sweptNames, why: nil)
+                self.sweptNames = []
+            }
+            sweepAnnounce = announce
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: announce)
+            return
+        }
         if message.trigger == .budget {
             // Outside a session: no strike, just say why the tab went away.
             let name = message.domain.hasPrefix("www.") ? String(message.domain.dropFirst(4)) : message.domain
             let why = message.detail ?? "limit reached"
             lastStatus = "Closed \(name): \(why)"
             app.appendLog("Budget closed \(message.url) (\(why)).")
-            app.buddy.siteClosed(name, why: why)
-            Task { await app.notifications?.deliver(identifier: "budget-\(name)", title: "\(name) closed", body: "\(why.prefix(1).uppercased() + why.dropFirst()). It opens again later.") }
+            app.buddy.siteClosed([name], why: why)
+            Task { await app.notifications?.deliver(identifier: "budget-\(name)", title: "\(name) closed", body: "\(why.prefix(1).uppercased() + why.dropFirst()).") }
             return
         }
         lastStatus = "Closed \(message.domain)"
@@ -1101,12 +1118,6 @@ struct BlocklistSettingsView: View {
                     Button("Add") { feed.addTitleRule(keyword: newTitleKeyword); newTitleKeyword = "" }
                         .disabled(newTitleKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-            }
-            Section("Today") {
-                LabeledContent("Day state", value: feed.dayState.rawValue)
-                LabeledContent("Strikes today", value: "\(feed.todayStrikes.count)")
-                LabeledContent("Median time to return", value: feed.medianTimeToReturnToday.map { String(format: "%.0f s", $0) } ?? "—")
-                LabeledContent("Extension", value: feed.lastStatus)
             }
             Section("Off-limits apps during sessions (other browsers, Mail, …)") {
                 TextEditor(text: $feed.offLimitsText)

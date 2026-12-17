@@ -135,20 +135,32 @@ struct MarkerScrubber: View {
 
 struct TimelapseSettingsView: View {
     @ObservedObject var timelapse: TimelapseController
+    let idleSeconds: Double
 
     var body: some View {
         Form {
-            Toggle("Record a timelapse whenever the Mac is in use (all screens)", isOn: $timelapse.settings.enabled)
-            Stepper("One frame every \(Int(timelapse.settings.intervalSeconds)) s", value: $timelapse.settings.intervalSeconds, in: 1...10, step: 1)
-            Toggle("Include the camera (inset in the corner; the camera light stays on)", isOn: $timelapse.settings.cameraEnabled)
-            Stepper("Keep recordings \(timelapse.settings.retentionDays) days", value: $timelapse.settings.retentionDays, in: 1...365)
-            Text("Each session gets its own recording; time outside sessions is kept as \u{201C}Between sessions\u{201D}. Frames are skipped while you are away for 2 minutes, while paused, and while a protected app or site is in front. Stored in ~/Library/Application Support/BodyDouble/timelapse; an hour plays in about a minute.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let error = timelapse.lastError { Text(error).font(.caption).foregroundStyle(.red) }
-            if timelapse.isRecording { Text("Recording now: \(timelapse.framesThisUnit) frames in this segment.").font(.caption) }
-            Button("Save") { timelapse.saveSettings() }
+            Section {
+                Toggle("Record a timelapse while the Mac is in use", isOn: $timelapse.settings.enabled)
+                Toggle("Include the camera", isOn: $timelapse.settings.cameraEnabled)
+                    .disabled(!timelapse.settings.enabled)
+                Text("All screens are recorded, with the camera as an inset; the camera light stays on while it is included.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Recording") {
+                Stepper("One frame every \(Int(timelapse.settings.intervalSeconds)) s", value: $timelapse.settings.intervalSeconds, in: 1...10, step: 1)
+                Stepper("Keep recordings for \(timelapse.settings.retentionDays) days", value: $timelapse.settings.retentionDays, in: 1...365)
+                Text("Each session gets its own recording; time outside sessions is kept as \u{201C}Between sessions\u{201D}. An hour plays in about a minute. Frames are skipped while you are away (idle for \(GeneralSettingsView.duration(idleSeconds)), set in General), while paused, and while a protected app or site is in front.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Status") {
+                LabeledContent("Now", value: !timelapse.isRecording ? "Not recording"
+                    : timelapse.pausedForIdle ? "Paused while idle" : "Recording (\(timelapse.framesThisUnit) frames in this segment)")
+                LabeledContent("Folder", value: "~/Library/Application Support/BodyDouble/timelapse").textSelection(.enabled)
+                if let error = timelapse.lastError { Text(error).font(.caption).foregroundStyle(.red) }
+            }
         }
         .formStyle(.grouped)
+        .onChange(of: timelapse.settings) { _, _ in timelapse.saveSettings() }
     }
 }
 

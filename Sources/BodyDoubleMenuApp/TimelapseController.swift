@@ -17,6 +17,8 @@ final class TimelapseController: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var framesThisUnit = 0
     @Published private(set) var isRecording = false
+    /// True while frames are skipped because the user is idle (past the idle threshold).
+    @Published private(set) var pausedForIdle = false
 
     private var session: TimelapseSession?
     private var timer: Timer?
@@ -164,8 +166,14 @@ final class TimelapseController: ObservableObject {
             dayStateChanged(to: app.day.state, unit: app.day.activeUnit)
         }
         guard let session else { return }
-        // Skip frames while away, paused, or while a protected app or site is in front.
-        guard app.presentIdleSeconds() < 300, !app.monitoringPaused, app.activityState != .protected else { return }
+        // Skip frames while idle (the same threshold as everywhere else), paused, or while a
+        // protected app or site is in front.
+        let idle = app.presentIdleSeconds() >= app.idleThresholdSeconds
+        if idle != pausedForIdle {
+            pausedForIdle = idle
+            app.appendLog(idle ? "Timelapse paused: idle." : "Timelapse resumed.")
+        }
+        guard !idle, !app.monitoringPaused, app.activityState != .protected else { return }
         let cameraImage = settings.cameraEnabled ? camera.latestImage : nil
         Task {
             do {
